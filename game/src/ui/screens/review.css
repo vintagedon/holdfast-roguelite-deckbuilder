@@ -1,0 +1,51 @@
+.hf-review {
+  max-width: 72rem;
+  margin-inline: auto;
+}
+.hf-review .gui-panel__body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  max-height: 54vh;
+  overflow: auto;
+  align-items: start;
+}
+.hf-review .gui-panel__body > :is(p, div, label) {
+  width: 100%;
+  margin: 0;
+}
+.hf-review .gui-panel__body > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.hf-review .gui-panel__body > div p {
+  min-width: 16rem;
+  margin: 0;
+}
+.hf-review .gui-btn {
+  white-space: normal;
+  height: auto;
+  min-height: 2.4rem;
+}
+.hf-review [role="status"]:empty {
+  display: none;
+}
+.hf-review details {
+  padding: 0.75rem;
+}
+.hf-review summary,
+.hf-review label {
+  cursor: pointer;
+}
+.hf-review pre {
+  font-size: 0.85rem;
+  max-height: 14rem;
+  overflow: auto;
+}
+.hf-review .gui-panel__body > .hf-hand {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+}

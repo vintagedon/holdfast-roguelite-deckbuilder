@@ -1,26 +1,28 @@
-/**
- * Campaign map placeholder — REGION_SELECT.
- *
- * @module ui/screens/campaignMap
- */
-
-import type { ScreenDefinition } from "./shared";
-import { makePanel, readoutLine } from "./shared";
-
+import { type ScreenDefinition, choice, makePanel, readoutLine } from "./shared";
 export const campaignMapScreen: ScreenDefinition = {
   name: "campaign-map",
   render(ctx) {
-    const { state } = ctx.stepper;
-    const lines = state.region_states.map(
-      (r, i) => `${i + 1}. ${r.region.name} (difficulty ${r.assigned_difficulty})${r.conquered ? " — conquered" : ""}`,
-    );
+    const s = ctx.stepper;
+    const rows = s.state.region_states.map((r) => {
+      const row = document.createElement("div");
+      const region = r.region.id;
+      row.append(
+        readoutLine(
+          r.region.name + " · difficulty " + r.assigned_difficulty + (r.conquered ? " · conquered" : ""),
+        ),
+      );
+      for (const cmd of s.legal())
+        if ("region" in cmd && cmd.region === region) {
+          const cost = r.region.research_layers[r.research_level]?.cost;
+          row.append(choice(ctx, cmd.kind === "region" ? "Assault " + region : "Research · " + cost, cmd));
+        }
+      return row;
+    });
     return makePanel({
-      accent: "info",
       title: "Campaign Map",
-      readout: `Turn ${state.turn_number} · ${state.resources} resources`,
-      body: lines.map(readoutLine),
-      advanceLabel: "Assault Next Region",
-      advanceAccent: "info",
+      readout: "Choose a region",
+      body: rows,
+      advanceLabel: ctx.suggested,
       onAdvance: ctx.advance,
     });
   },

@@ -5,7 +5,7 @@ from models.enums import Stat, Operation, Stacking
 
 
 def apply_stacking(modifiers: list[Modifier]) -> list[Modifier]:
-    """Collapse modifier list per stacking rules, grouped by (stat, operation)."""
+    """Collapse modifier list per stacking rules, grouped by stat, operation and grant family."""
     groups: dict[tuple, list[Modifier]] = defaultdict(list)
     for m in modifiers:
         groups[(m.stat, m.operation, getattr(m, "family", None))].append(m)
@@ -57,7 +57,7 @@ def calculate_stat(base: int, modifiers: list[Modifier], stat: Stat = Stat.HP) -
     # 7. Apply MULTIPLY modifiers sequentially
     for m in stat_mods:
         if m.operation == Operation.MULTIPLY:
-            result = result * m.value // 1000
+            result = result * m.value // STAT_SCALE
 
     # 8. Floor at 0 for non-HP stats (HP can be negative for death signal)
     if stat != Stat.HP:

@@ -7,6 +7,7 @@ import { loadCampaign, saveCampaign } from "../../systems/saveLoad";
 import { characterToCombatEntity, applyCardUpgrade, pending } from "../campaign";
 import { Stat, type Card } from "../types";
 import { getCurrentStat, maximumHp } from "../turnOrder";
+import { carry } from "../encounters";
 import { CombatStepper } from "../combatStepper";
 const data = await loadGameDataFromPath("../data");
 
@@ -30,7 +31,20 @@ it("preserves legacy, corrupt and incompatible saves and refuses bad references 
     expect(() => loadCampaign(data)).toThrow();
     expect(localStorage.getItem("holdfast_save_v2")).toBe(corrupt);
   }
-  for (const key of ["copy", "identity", "upgrade", "rng", "pool", "result", "candidate"]) {
+  for (const key of [
+    "copy",
+    "identity",
+    "upgrade",
+    "rng",
+    "pool",
+    "result",
+    "candidate",
+    "hp",
+    "side",
+    "phase",
+    "ct",
+    "scope",
+  ]) {
     const { checksum, ...v } = s.toJSON();
     if (key === "copy") v.combat!.entities[0].draw_pile.push("bogus");
     if (key === "identity") v.state.roster[1].id = v.state.roster[0].id;
@@ -38,6 +52,11 @@ it("preserves legacy, corrupt and incompatible saves and refuses bad references 
     if (key === "rng") v.rng.index = 625;
     if (key === "pool") v.remaining.push(v.remaining[0]);
     if (key === "result") v.state.victory = true;
+    if (key === "hp") v.combat!.entities[0].current_hp = -1;
+    if (key === "side") v.combat!.entities[0].is_player = false;
+    if (key === "ct") v.combat!.entities[0].ct = -1;
+    if (key === "scope") v.party[0].active_modifiers[0].sequence = 0;
+    if (key === "phase") v.encounterIndex = -1;
     if (key === "candidate") v.worldCandidates.push("missing");
     expect(() => CampaignStepper.fromJSON({ ...v, checksum: fingerprint(v) }, data)).toThrow();
   }
@@ -101,6 +120,10 @@ it("resolves each tier-three path against an enemy using the unchanged base card
     b.advance();
     const effects = b.playCard(b.capture(0), foe.id).events;
     expect(effects[0]).toMatchObject({ type: "payment", tier: 3 });
+    if (path[0] === "1A") {
+      // Vanguard defense goes from 23000 to 20000 × (100 + 15 − 15 − 10) / 100.
+      expect(effects.flatMap((e) => (e.type === "hp" ? [e.damageRaw] : []))).toEqual([4000, 2000]);
+    }
     expect(effects.filter((e) => e.type === "grant" || e.type === "hp")).toHaveLength(4);
     b.endTurn(b.capture());
     b.advance();
@@ -119,3 +142,28 @@ it("reaches a sixth conquest without a sixth draft, upgrade or world round", () 
   expect(s.toJSON().offers).toHaveLength(15);
   expect(s.legal()).toEqual([]);
 }, 15000);
+
+it("keeps 1 HP and a fallen ally through encounter carry, restore and three safe hazards", () => {
+  const live = characterToCombatEntity(data.characters[0], [], []);
+  const fallen = characterToCombatEntity(data.characters[1], [], []);
+  live.current_hp = 1000;
+  fallen.current_hp = 0;
+  fallen.is_alive = false;
+  let party = [live, fallen];
+  for (let i = 0; i < 3; i++) {
+    const b = new CombatStepper(party, [], data.cards_by_id, {
+      environment: { id: "environment", ct: 0, terms: [], remaining: 2 },
+    });
+    b.advance();
+    const resumed = CombatStepper.fromJSON(JSON.parse(JSON.stringify(b)), data.cards_by_id);
+    while (!resumed.outcome) {
+      const result = resumed.currentActor ? resumed.endTurn(resumed.capture()) : resumed.advance();
+      expect(result.ok).toBe(true);
+    }
+    party = carry(resumed.snapshot().entities);
+    expect(party.map((e) => [e.current_hp, e.is_alive])).toEqual([
+      [1000, true],
+      [0, false],
+    ]);
+  }
+});

@@ -116,3 +116,18 @@ class TestDataLoader:
             for eff in card.effects:
                 if eff.operation == Operation.MULTIPLY:
                     assert eff.value < 100 * STAT_SCALE  # sanity check
+
+
+def test_world_modifier_shapes_and_defaults(game_data):
+    raw = json.loads((Path(__file__).resolve().parents[2] / "data/campaign/world-deck.json").read_text())
+    authored = [m for w in raw for m in w["upside"] + w["downside"]]
+    terms = [m for w in game_data.world_deck for m in w.upside + w.downside]
+    assert len(raw) == 20 and len(terms) == len(authored) == 40
+    assert sum("tags" not in m for m in authored) == 19
+    assert len({id(m.tags) for m in terms}) == 40
+    for source, term in zip(authored, terms):
+        assert term.value == source["value"] and term.tags == source.get("tags", [])
+        assert Modifier.model_validate_json(term.model_dump_json()) == term
+    for key in ("stat", "operation", "value", "duration", "target"):
+        with pytest.raises(ValueError):
+            Modifier.model_validate({k: v for k, v in authored[0].items() if k != key})

@@ -59,8 +59,8 @@ The entire game runs on one data structure. A card, a hazard, a character passiv
 | **HP** | Survival metric. Zero = dead. | Absolute resource — cannot be regenerated above max without explicit modifier |
 | **Power** | Base scalar for offensive output. Adds into card damage/effectiveness. | A Power 5 character playing a 3-damage card deals 8. Power amplifies all offensive cards. |
 | **Speed** | Determines turn frequency via Charge Time system | Most volatile stat. Percentage buffs to Speed are exponentially powerful — must be capped or taxed (see Pitfalls) |
-| **Defense** | Subtractive buffer against incoming flat HP damage | Operates before HP reduction is finalized. Does not mitigate percentage-based HP loss. |
-| **Energy** | Per-turn action budget. Refreshes fully each turn. | The sole economic bottleneck. Full hand visible every turn — Energy is the only constraint on what you play. |
+| **Defense** | Mitigates direct attacks and flat hazard pulses | Periodic HP changes and event prices bypass Defense. |
+| **Energy** | Current activation budget. Refreshes to effective Energy after ticks. | Pay the displayed cost from the current pool. Unspent Energy expires. |
 
 ### The Modifier Tuple
 
@@ -80,7 +80,7 @@ Every effect in the game is expressed as:
 - `tags`: optional string array. No logic attached in v1 — reserved for future condition evaluation and synergy systems. Example values: `["fire", "dot"]`, `["physical"]`.
 - `duration: 0` = instant (apply and discard)
 - `duration: -1` = permanent (persists until explicitly removed)
-- `duration: >0` = turns (decremented each turn, purged at 0)
+- `duration: >0` = recipient activations. Count a grant only if present at activation start and expire it at the end of the last eligible activation.
 
 ### Resolution Order
 
@@ -90,9 +90,9 @@ This prevents percentage buffs from yielding zero impact on base-zero stats and 
 
 ### Fixed-Point Integer Arithmetic
 
-All stat values and modifier values are stored and computed as scaled integers. A named constant `STAT_SCALE` is multiplied into all base stats at initialization. The scale is chosen to be large enough that no percentage operation produces a fractional result — i.e., the smallest expected modifier value multiplied by the smallest base stat still yields a whole number after integer division.
+The Python and TypeScript engines use `STAT_SCALE = 1000`. Entity stats and world FLAT values arrive scaled. Multiply card and upgrade FLAT values by 1000 on load. PCT terms are integer percentages and MULTIPLY retains its fixed-point encoding. Keep costs in display units for scoring and convert once at the affordability and payment boundary.
 
-The specific scale value does not need to be fixed at design time. It is a runtime constant defined once in each layer (Python sim and React frontend) and referenced everywhere. If the simulation surfaces fractional results during M2, the scale is increased until it doesn't.
+Current HP and Energy are separate from immutable encounter base stats. Healing caps at effective maximum HP. A living maximum is at least 1000 raw. On each aggregate maximum change, carry `min(newMax, max(1, oldCurrent * newMax // oldMax))` once. Death fixes the pool at zero through region exit. Permanent HP grants and HP percentages change the maximum. Timed flat HP terms on cards and terrain change the pool on activation.
 
 **Key consequence:** `value` in modifier tuples is always `int`. Floats are never used in game math. This eliminates float precision drift between the Python sim and the JavaScript frontend entirely — both runtimes perform identical integer arithmetic.
 
@@ -102,11 +102,11 @@ The specific scale value does not need to be fixed at design time. It is a runti
 
 ### The Macro Loop
 
-1. **Start:** Player has an outpost, one character, and a fog-covered map of 6 regions. One random region is revealed at Research Level 1 (initial intelligence — a crapshoot).
+1. **Start:** Player has an outpost, two starters selected from five generated candidates, and a fog-covered map of 6 regions. One random region is revealed at Research Level 1 (initial intelligence — a crapshoot).
 2. **Research:** Spend resources/time to reveal region details in layers (type → modifiers → encounter details → boss mechanics).
-3. **Assault:** Select a region. Choose a party (max 3-4 characters from roster). Progress through 3 narrative encounters.
-4. **Conquer:** Clear the region. All participating characters receive a meta-upgrade + N card upgrades (N = participant count). Draft 1 of 3 procedurally generated new characters.
-5. **World Phase:** 3 rounds of world deck cards (all trade-offs). Earned skips from conquered regions let you dodge bad draws.
+3. **Assault:** Select a region. Choose one to three distinct heroes in deployment order. Carry wounds, casualties, terrain and unexpired event terms through approach, settlement and stronghold. Reset CT, Energy, decks and fight-local grants between them.
+4. **Conquer:** The sixth conquest wins immediately. Each earlier conquest grants the regional meta reward to every original participant, including casualties, plus 50 resources, one skip and one player-side card upgrade per participant. Draft one of three generated recruits. Everyone is available at full effective HP on the next deployment.
+5. **World Phase:** Offer up to three cards sequentially from the remaining shuffled deck. Each skip consumes one token. Accepted and skipped cards leave the pool.
 6. **Repeat** until all 6 regions cleared or campaign fails.
 7. **Win Condition:** Clear all 6 regions. Performance metric: total time/turns.
 8. **Prestige (optional/future):** Carry character roster into a new procedurally generated campaign with harder parameters.
@@ -143,9 +143,9 @@ Each region follows a fixed narrative template with procedurally generated conte
 
 **Combat:** Enemies with stats play cards against you. Standard card-vs-card resolution. The full combat loop.
 
-**Hazard:** The environment "attacks" with modifier arrays. One-sided — you play mitigation cards or eat the damage. A toxic swamp applying -2 HP/turn to all characters is mechanically identical to a poison enemy, but there's no enemy HP to deplete. You survive and move on, carrying damage into the next encounter.
+**Hazard.** Survive the generated number of environment pulses. Heroes can defend or heal between pulses. A card requiring an opponent has no legal play here.
 
-**Event:** A trade-off choice presented mid-region. "You find a wounded deserter — spend 3 HP from one character to recruit a temporary ally for the boss fight, or ignore them." "A merchant offers to swap one of your cards for a random card from their stock." Same modifier math, different framing.
+**Event.** Preview each option with one living payer. Resolve all prices before any benefits. A payer must survive the combined price. Flat HP costs are immediate and paid once. Other timed terms count from that hero’s next activation. Leave without benefit only when nobody can afford any option.
 
 ### Region Properties
 
@@ -288,7 +288,7 @@ Characters are not fixed classes. Every character is procedurally generated with
 
 - **Name:** Generated from word banks — `[First Name] + [Title/Archetype] + [Origin]`. Example: "Alvino, Ice Mage from the Mountains of Kud"
 - **Base Stats:** Randomized within bounds across the 5-stat model. Stat arrays create natural archetypes without explicit class labels. High HP/Defense/low Speed = tank. High Power/Speed/low HP = glass cannon.
-- **Innate Passive:** One permanent modifier injected into the combat resolver at encounter start. The "Ice Mage" part means cold-typed hazards deal reduced damage. This is what makes party composition matter — your roster's passives determine which regions are easy and which are deadly.
+- **Innate Passive:** One permanent modifier applied once at deployment. The "Ice Mage" part means cold-typed hazards deal reduced damage. This is what makes party composition matter — your roster's passives determine which regions are easy and which are deadly.
 
 ### Example Characters (from GDR)
 
@@ -304,7 +304,7 @@ Characters are **not locked** when a region is conquered. The full roster remain
 
 - **Meta-upgrades:** All characters who participated in a region clear receive a powerful permanent modifier (the region's meta-reward).
 - **Card upgrades:** N card upgrades are granted per region clear, where N = number of participants. These follow the AtO model — add effects to existing cards, not just scale numbers.
-- **Party selection pressure:** Max 3-4 characters per battle. By Region 4+, you have more characters than battle slots. Only participants get upgrades. Do you stack your best team (rich-get-richer) or spread upgrades across the roster (balanced investment)?
+- **Party selection pressure:** The current party capacity is three. By Region 4+, you have more characters than battle slots. Only participants receive the personal meta reward. Card upgrades affect the shared player pool. Do you stack your best team (rich-get-richer) or spread upgrades across the roster (balanced investment)?
 
 ---
 
@@ -340,12 +340,12 @@ All characters draw from a shared generic card pool. There are no class-specific
 |------|--------|--------|--------|-------|
 | Arcane Strike | 2 | ENEMY_SINGLE | HP FLAT_SUB 15, instant | Clean single-target damage |
 | Immolate | 1 | ENEMY_SINGLE | HP FLAT_SUB 4, 3 turns | Damage over time. Low upfront, high total. |
-| Shield Bash | 2 | ENEMY_SINGLE | HP FLAT_SUB 8 + Speed PCT_SUB 100% for 1 turn | Damage + stun (removes next turn via Speed zeroing) |
+| Shield Bash | 2 | ENEMY_SINGLE | HP FLAT_SUB 8 + Speed PCT_SUB 50% for 1 activation | Speed retains its floor |
 | Sweeping Blade | 3 | ENEMY_ALL | HP FLAT_SUB 12, instant | AoE. Expensive but clears swarms. |
 | Phalanx | 2 | ALLY_SINGLE | Defense FLAT_ADD 15, 2 turns | Heavy mitigation. Timing matters. |
 | Adrenaline | 1 | ALLY_SINGLE | Speed PCT_ADD 30%, 3 turns | Pushes character up turn order. Volatile. |
-| Cleanse | 1 | ALLY_SINGLE | HP FLAT_ADD 10, instant + purge negatives | Heal + removes active debuffs |
-| Deep Focus | 0 | SELF | Energy FLAT_ADD 3, instant | Economic battery. Play more cards this turn. |
+| Cleanse | 1 | ALLY_SINGLE | HP FLAT_ADD 10, instant with the `cleanse` tag | Removes harmful finite combat grants. Buffs, terrain, traits and event costs persist. |
+| Deep Focus | 1 | SELF | Energy FLAT_ADD 1, instant | Energy-neutral. Requires one to play and changes only the current pool. |
 | Acid Flask | 1 | ENEMY_ALL | Defense PCT_SUB 25%, 2 turns | Shred. Amplifies all subsequent flat attacks. |
 | Tripwire (Hazard) | 0 | ALLY_SINGLE | Power PCT_SUB 50%, 2 turns | Hazard card played by region. No player choice. |
 | Miasma (Hazard) | 0 | ALLY_ALL | HP FLAT_SUB 2, permanent | Permanent environmental attrition. Must end encounter fast. |
@@ -375,35 +375,28 @@ At Tier 3, Branch 3A turns Strike into an AoE shred tool (crowd control). Branch
 
 ### Turn Order: Charge Time (CT)
 
-Rather than static round-robin, each entity has a continuous CT variable. Each tick, the entity's current Speed is added to their CT. When CT ≥ 100, the entity takes a turn. After acting, CT is decremented by 100.
+Rather than static round-robin, each entity has a continuous CT variable. Each tick, the entity's current Speed is added to their CT. When CT ≥ 100, the entity takes a turn. The scheduler deducts 100 on activation and retains overflow.
 
 **Effect:** A Speed 150 character takes 3 turns for every 1 turn a Speed 50 character takes. Speed becomes the most powerful and volatile stat in the game.
 
-**Tie-breaking:** If multiple entities cross 100 CT simultaneously, highest CT overflow goes first.
+**Tie-breaking:** Highest CT goes first, then higher Speed and finally deployment order. The environment comes last on equal CT. Speed has a +75% net percentage cap and a floor of 10.
 
 ### Combat Flow (Per Turn)
 
-1. **Process over-time effects:** Tick down durations. Apply DoT/HoT. Purge expired modifiers. Recalculate stats.
-2. **Check death from DoT:** If entity died from over-time effects, skip their action.
-3. **Refresh Energy:** Reset to base Energy + permanent modifiers. No carry-over between turns.
-4. **Action phase:** Player selects cards to play (via hotkeys 1-N or click). Each card costs Energy. Modifiers resolve immediately through the universal engine.
-5. **Consume CT:** Deduct 100 from entity's CT.
-6. **Repeat** until one side is eliminated.
+1. Tick existing periodic effects in application order, bypassing Power and Defense. Check death after each tick. A dead actor skips refresh, draw and actions.
+2. Refresh the living actor’s Energy and draw up to five cards. Play zero or more affordable legal cards and explicitly end the turn. Direct damage is `max(0, value + Power - Defense)`.
+3. Discard unspent cards in hand order. Expire eligible effects together. A self-grant takes effect immediately and still lasts its full stated number of future activations. Stack, replace or take the strongest live grant within each scope, definition, effect slot, source and recipient family.
+4. A wipe or combat timeout loses the run. Resolve the final allowed action before applying the 200-activation combat cap.
 
 ### The Hand
 
-- Full hand is always visible. No draw RNG in combat — all randomness lives in the campaign layer.
-- Cards are laid out horizontally. Hotkeys 1-6 (or controller buttons) select cards. Played cards flip face-down but stay in position.
-- At end of round (all entities have acted), cards redeal — flip animation signifies new hand.
-- Energy is the only constraint on what you play per turn.
+Shuffle each actor’s expanded deck once at encounter setup in party then enemy order. Deal only at activation. Reshuffle the discard only when the draw pile is exhausted. Discard the exact played copy immediately and keep other slots fixed. An automatic card still requires confirmation. One explicit pick supplies all single effects on the indicated side. Groups and SELF resolve separately from that pick, relative to the caster. Skip recipients killed by earlier effects.
 
 ### Encounter Resolution (Unified)
 
-The same ResolverEngine handles all three encounter types:
+Combat and hazards share the activation loop. The untargetable environment has no HP, starts at zero CT and acts at Speed 100. Each flat HP pulse deals `max(0, loss - Defense)` once. Other hazard stats apply at first pulse, refresh without stacking and clear at exit. A last-pulse wipe loses. Persistent terrain ticks independently on the recipient’s activations.
 
-- **Combat:** Enemy entities have CT, stats, and cards. They act on their turns using AI heuristics (pick valid action, score with simple heuristic, pick max). Full back-and-forth.
-- **Hazard:** Region "plays" modifier cards against the party automatically. No enemy HP. Player plays mitigation cards or absorbs damage. Encounter ends after hazard duration expires.
-- **Event:** Present trade-off choices. Player selects. Modifiers applied. Move on.
+Campaign saves use the versioned v2 schema. A restore validates content, identities, references and state, rebuilds player upgrades in order and resumes all piles and timers. Leave older saves intact and report incompatibility. See the [07a engine handoff](07a-engine-handoff.md) for commands and examples.
 
 ---
 
@@ -417,9 +410,11 @@ Between region assaults, the player gets 3 rounds of world deck cards. The world
 
 ### Skip Mechanic
 
-Each conquered region earns 1 skip token. Skips allow the player to dodge a bad world card hand. Early game (0 conquered regions) = 0 skips, you eat whatever the world deck deals. By Region 5, you've stockpiled up to 4 skips and can be highly selective. This is the only way to avoid bad world draws — a natural power curve that rewards progress without stat inflation.
+Each nonfinal conquest earns one skip token. Skips allow the player to dodge a bad world card hand. Early game (0 conquered regions) = 0 skips, you eat whatever the world deck deals. By Region 5, you've stockpiled up to 4 skips and can be highly selective. This is the only way to avoid bad world draws — a natural power curve that rewards progress without stat inflation.
 
 ### Example World Cards (20 cards, from GDR)
+
+These are design examples. The [07a behavior table](07a-engine-handoff.md#5-world-deck) identifies the four live pairs. The other sixteen offers are explicitly pending. Neither term applies, and the choice and skip cost persist.
 
 | Card | Upside | Downside | Strategic Context |
 |------|--------|----------|-------------------|
@@ -477,7 +472,7 @@ All game phases use the same interaction model: a horizontal hand of cards, hotk
 
 ### Card Animation
 
-Cards are positionally static. When played, a card flips face-down but stays in its slot. At end-of-round, a brief flip animation on all cards signifies the redeal. No drag-and-drop, no card movement, no hand reshuffling. Muscle memory builds fast.
+Keep each slot fixed for the activation. A play leaves that position vacant until the next hand.
 
 ### Phase Screens
 

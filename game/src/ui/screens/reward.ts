@@ -1,33 +1,29 @@
-/**
- * Reward placeholder — POST_CONQUEST_UPGRADES / POST_CONQUEST_DRAFT.
- *
- * @module ui/screens/reward
- */
-
-import { CampaignStepperPhase } from "../../sim/campaignStepper";
-import type { ScreenDefinition } from "./shared";
-import { makePanel, readoutLine } from "./shared";
-
+import { type ScreenDefinition, choice, makePanel } from "./shared";
+import { describeAction } from "../flow";
+import { displayTree } from "../../sim/display";
 export const rewardScreen: ScreenDefinition = {
   name: "reward",
   render(ctx) {
-    const { stepper } = ctx;
-    const isUpgrade = stepper.phase === CampaignStepperPhase.POST_CONQUEST_UPGRADES;
-    const snap = stepper.toJSON();
+    const s = ctx.stepper;
+    const rows = s.legal().map((cmd) => {
+      let label = describeAction(s, cmd);
+      if (cmd.kind === "draft") label = s.candidates.find((c) => c.id === cmd.id)!.name + " · " + cmd.id;
+      if (cmd.kind === "upgrade")
+        label +=
+          " · " +
+          displayTree(s.gameData.upgrade_trees[cmd.card])
+            [cmd.branch].added_effects.map((m) => m.stat + " " + m.operation + " " + m.value + " " + m.target)
+            .join(", ");
+      return choice(ctx, label, cmd);
+    });
     return makePanel({
+      title: "Conquest rewards",
       accent: "magic",
-      title: isUpgrade ? "Upgrade" : "Recruit",
-      readout: `${stepper.phase} · ${stepper.state.resources} resources`,
-      body: [
-        readoutLine(
-          isUpgrade
-            ? "Region conquered. Choose a card upgrade."
-            : `Choose a recruit · ${snap.draftCandidates.length} candidates`,
-        ),
-        readoutLine("The card renderer (spec 02) and reward flow (spec 04) replace this placeholder."),
-      ],
-      advanceLabel: isUpgrade ? "Take First Upgrade" : "Recruit First Candidate",
-      advanceAccent: "magic",
+      readout: s.candidates.length
+        ? "Recruit one hero"
+        : "Choose one upgrade · " + s.toJSON().upgradesLeft + " remaining",
+      body: rows,
+      advanceLabel: ctx.suggested,
       onAdvance: ctx.advance,
     });
   },

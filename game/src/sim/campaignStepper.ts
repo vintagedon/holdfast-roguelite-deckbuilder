@@ -255,7 +255,7 @@ export class CampaignStepper {
   }
 
   submit(cmd: Command, ticket?: Ticket): Receipt {
-    if (!ticket || !cmd) return reject("missing");
+    if (!ticket || !cmd || typeof cmd !== "object") return reject("missing");
     if (!this.issued.has(ticket)) return reject("foreign");
     const b = this.combat,
       s = this.s,

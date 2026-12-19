@@ -1,4 +1,4 @@
-import { applyStacking } from "./stats";
+import { applyStacking, calculateStat } from "./stats";
 import { changeHp, costRaw, getCurrentStat, replaceModifiers } from "./turnOrder";
 import {
   Operation as Op,
@@ -181,7 +181,7 @@ export function playCard(card: Card, caster: Entity, picks: Entity[], entities: 
         const amount =
           m.operation === Op.FLAT_ADD
             ? m.value
-            : -Math.max(0, m.value + power - getCurrentStat(e, Stat.Defense));
+            : -Math.max(0, m.value + power - calculateStat(e.base_stats.Defense, mods, Stat.Defense));
         hpEvent(e, amount, events, "hp", card.id);
         if (m.tags.includes("cleanse"))
           for (const x of [...mods]) {

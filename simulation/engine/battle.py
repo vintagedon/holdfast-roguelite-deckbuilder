@@ -71,6 +71,8 @@ class Battle:
     def __init__(self, party, enemies, cards, rng, enemy_cards=None, environment=None):
         self.environment = environment
         self.entities = party + enemies
+        if len({e.id for e in self.entities}) != len(self.entities):
+            raise ValueError("duplicate actor")
         self.cards = cards
         self.enemy_cards = cards if enemy_cards is None else enemy_cards
         self.rng = rng
@@ -86,6 +88,8 @@ class Battle:
                 rng,
                 True,
             )
+
+        self.check([])
 
     def card(self, copy):
         return (self.cards if self.active.is_player else self.enemy_cards)[
@@ -106,7 +110,9 @@ class Battle:
 
     def recommend(self, strategy=None):
         legal = self.legal()
-        if len(legal) <= 1:
+        if not legal:
+            return None
+        if len(legal) == 1:
             return legal[0]
         e = self.active
         plays = legal[:-1]

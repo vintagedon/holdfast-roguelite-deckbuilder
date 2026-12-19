@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { loadGameDataFromPath } from "../loader.node";
 import { CombatStepper } from "../combatStepper";
 import { Operation, Stacking, Stat, Target, type Card, type CombatEntity } from "../types";
 
@@ -112,4 +113,68 @@ describe("CombatStepper", () => {
         else expect(b.snapshot().entities[0].current_energy).toBe(energy - cost * 1000);
       }
   });
+});
+
+it("keeps A, B at slots 0 and 1 when the last A is paid for", () => {
+  const hero = entity("hero", true),
+    foe = entity("foe", false);
+  hero.card_pool = ["strike", "other"];
+  const cards = { strike: { ...strike, deck_copies: 2 }, other: { ...strike, id: "other", deck_copies: 1 } };
+  const b = new CombatStepper([hero], [foe], cards, { seed: 0 });
+  b.advance();
+  const actor = b.snapshot().entities[0];
+  expect(actor.hand).toEqual(["strike#0", "other#2", "strike#1"]);
+  const t = b.capture(2);
+  expect(b.playCard(t, foe.id).ok).toBe(true);
+  expect(b.snapshot().entities[0]).toMatchObject({
+    hand: ["strike#0", "other#2"],
+    hand_slots: [0, 1],
+    discard_pile: [t.copy],
+  });
+});
+it("requires an explicit automatic play, refreshes Deep Focus and distinguishes dead targets", async () => {
+  const data = await loadGameDataFromPath("../data");
+  for (const energy of [0, 3000]) {
+    const hero = entity("hero", true);
+    const dead = { ...entity("dead", false), is_alive: false, current_hp: 0 };
+    hero.card_pool = ["deep_focus_01"];
+    hero.base_stats.Energy = energy;
+    const foe = entity("foe", false);
+    foe.card_pool = [];
+    const b = new CombatStepper([hero], [dead, foe], data.cards_by_id);
+    b.advance();
+    const t = b.capture(0),
+      before = b.toJSON();
+    expect(b.getLegalTargets(t)).toEqual(energy ? [null] : []);
+    if (!energy) {
+      expect(b.playCard(t)).toMatchObject({ reason: "unaffordable" });
+    } else {
+      expect(b.playCard(t, "dead")).toMatchObject({ reason: "dead" });
+      expect(b.playCard(t, "hero")).toMatchObject({ reason: "target" });
+    }
+    expect(b.toJSON()).toEqual(before);
+    if (energy) {
+      expect(b.selectCard(t).ok).toBe(true);
+      expect(b.revision).toBe(1);
+      expect(b.playCard(t)).toEqual(expect.objectContaining({ ok: true }));
+      expect(b.snapshot().entities[0].current_energy).toBe(energy);
+    }
+    b.endTurn(b.capture());
+    for (let i = 0; i < 3; i++) b.advance();
+    expect(b.currentActor).toBe("hero");
+    expect(b.snapshot().entities[0].current_energy).toBe(energy);
+  }
+});
+it("resolves the final legal hit before the cap and refuses further advance", () => {
+  const b = create();
+  b.advance();
+  const state = b.toJSON();
+  state.turn = 200;
+  state.entities[1].current_hp = 1;
+  const c = CombatStepper.fromJSON(state, { strike });
+  expect(c.playCard(c.capture(0), "enemy").ok).toBe(true);
+  expect(c.outcome).toBe("victory");
+  const terminal = c.toJSON();
+  expect(c.advance()).toMatchObject({ ok: false, reason: "terminal" });
+  expect(c.toJSON()).toEqual(terminal);
 });

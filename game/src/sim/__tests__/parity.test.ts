@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import dealFixture from "../__fixtures__/deal_seed_42.json";
+import { CombatStepper } from "../combatStepper";
 import rngFixture from "../__fixtures__/rng_sequence.json";
 import statFixture from "../__fixtures__/stat_calculations.json";
 import combatFixture from "../__fixtures__/combat_seed_42.json";
@@ -19,13 +21,17 @@ describe("Python parity fixtures", () => {
     rng = new SeededRng(rngFixture.seed);
     expect(Array.from({ length: 1000 }, () => rng.randBelow(100))).toEqual(rngFixture.randbelow100);
     rng = new SeededRng(rngFixture.seed);
-    expect(Array.from({ length: 1000 }, () => rng.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]))).toEqual(rngFixture.choice10);
+    expect(Array.from({ length: 1000 }, () => rng.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]))).toEqual(
+      rngFixture.choice10,
+    );
     rng = new SeededRng(rngFixture.seed);
-    expect(Array.from({ length: 1000 }, () => {
-      const values = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-      rng.shuffle(values);
-      return values;
-    })).toEqual(rngFixture.shuffle10);
+    expect(
+      Array.from({ length: 1000 }, () => {
+        const values = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        rng.shuffle(values);
+        return values;
+      }),
+    ).toEqual(rngFixture.shuffle10);
     rng = new SeededRng(rngFixture.randint_seed);
     expect(Array.from({ length: 500 }, () => rng.randint(1, 100))).toEqual(rngFixture.randint_1_100);
   });
@@ -36,6 +42,29 @@ describe("Python parity fixtures", () => {
       expect(Number.isSafeInteger(result)).toBe(true);
       expect(result, entry.name).toBe(entry.result);
     }
+  });
+
+  it("keeps both piles and RNG aligned through Vanguard's first reshuffle", async () => {
+    const data = await loadGameDataFromPath("../data");
+    const hero = characterToCombatEntity(data.characters[0], [], []);
+    hero.card_pool = Object.keys(data.cards_by_id).slice(0, 15);
+    const foe = enemyDataToCombatEntity(data.enemies_by_id.scavenger_patrol);
+    const b = new CombatStepper([hero], [foe], data.cards_by_id, { seed: 42 });
+    let deals = 0;
+    while (deals < 6 && !b.outcome) {
+      expect(b.advance().ok).toBe(true);
+      if (b.currentActor === hero.id) {
+        const {
+          turn,
+          rng: { mt, index },
+          entities,
+        } = b.toJSON();
+        const piles = entities.map((e) => [e.hand, e.draw_pile, e.discard_pile]);
+        expect({ turn, rng: [index, mt[0], mt[623]], piles }).toEqual(dealFixture[deals++]);
+        expect(b.endTurn(b.capture()).ok).toBe(true);
+      }
+    }
+    expect(deals).toBe(6);
   });
 
   it("matches Python combat seed 42 summary", async () => {
@@ -49,7 +78,7 @@ describe("Python parity fixtures", () => {
       player_won: result.player_won,
       turns_taken: result.turns_taken,
       final_hp: result.final_hp,
-      survivors: result.survivors
+      survivors: result.survivors,
     }).toEqual(combatFixture);
   });
 

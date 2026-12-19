@@ -23,9 +23,10 @@ Game design specifications and research references for Holdfast. The GDD is the 
 ```
 docs/
 ├── README.md                       # This file
+├── 07a-engine-handoff.md            # Replay and command contract
 ├── game-design-document.md         # Complete GDD — the source of truth
-└── research/                       # Reference material from design validation
-    └── rouguelite-deckbuilder-research-01.pdf
+├── documentation-standards/        # Templates and tagging strategy
+└── superpowers/plans/              # Earlier implementation plans
 ```
 
 ---
@@ -34,8 +35,9 @@ docs/
 
 | Document | Purpose | Status |
 |----------|---------|--------|
-| [game-design-document.md](game-design-document.md) | Complete game design spec — mechanics, systems, architecture, pitfalls | ✅ v1.0 Complete |
-| [research/](research/README.md) | Gemini Deep Research output — code samples, card examples, simulation framework | Reference material |
+| [07a-engine-handoff.md](07a-engine-handoff.md) | Local replay, commands, v2 saves and world behavior | Delivery review |
+| [game-design-document.md](game-design-document.md) | Complete game design spec — mechanics, systems, architecture, pitfalls | Includes 07a rules |
+| Historical research (outside this checkout) | Gemini Deep Research output — code samples, card examples, simulation framework | Reference material |
 
 ---
 

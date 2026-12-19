@@ -30,22 +30,60 @@ for (const route of routes) {
           ? { ...data, world_deck: data.world_deck.filter((w) => !pending(w.id)) }
           : data;
       const trace: unknown[] = [];
-      const policy: PlayerStrategy = new AggressiveAI();
-      policy.acceptPending = false;
-      policy.selectCardUpgrade = (_ids, _trees, _prior, state) => {
-        const u = upgrades(state, content)[0];
-        return [u.card, u.branch];
-      };
-      if (route.name === "loss") {
-        policy.selectRegion = (state) => state.region_states[5];
-        policy.selectParty = (state) => state.roster.slice(0, 1);
-        policy.selectCard = () => null;
-      }
+      const attrition = route.name === "attrition";
       const balanced = route.name.startsWith("balanced");
-      runCampaign(route.seed, content, balanced ? "balanced" : policy, {
+      const next = () => route.commands[trace.length] as Command | undefined;
+      // Supply the recorded player decisions. Enemy turns still use the live role policy.
+      // Some records end on the battle itself. The batch runner can finish that region
+      // after the last compared frame using its usual choices.
+      const fallback = new AggressiveAI();
+      const policy: PlayerStrategy = {
+        selectResearch(state) {
+          const c = next();
+          return c?.kind === "research" ? state.region_states.find((r) => r.region.id === c.region)! : null;
+        },
+        selectRegion(state) {
+          const c = next();
+          if (c?.kind !== "region") throw new Error("missing route decision");
+          return state.region_states.find((r) => r.region.id === c.region)!;
+        },
+        selectParty(state) {
+          const c = next();
+          if (c?.kind !== "party") throw new Error("missing deployment");
+          return c.ids.map((id) => state.roster.find((hero) => hero.id === id)!);
+        },
+        selectEventChoice(choices) {
+          const c = next();
+          return c?.kind === "event" ? c.choice : fallback.selectEventChoice(choices);
+        },
+        selectCard: (...args) => fallback.selectCard(...args),
+        selectCardUpgrade(_ids, _trees, _prior, state) {
+          const c = next();
+          const u = c?.kind === "upgrade" ? c : upgrades(state, content)[0];
+          return [u.card, u.branch];
+        },
+        selectDraftedCharacter(candidates, state) {
+          const c = next();
+          return c?.kind === "draft"
+            ? candidates.find((a) => a.id === c.id)!
+            : fallback.selectDraftedCharacter(candidates, state);
+        },
+        get acceptPending() {
+          const c = next();
+          return c?.kind === "world" ? c.accept : false;
+        },
+        evaluateWorldCard() {
+          const c = next();
+          return c?.kind === "world" ? c.accept : true;
+        },
+      };
+      runCampaign(route.seed, content, policy, {
         trace,
-        limit: balanced ? 1 : 2,
-        choosePlay: () => route.commands[trace.length] as import("../combatStepper").Decision | undefined,
+        limit: balanced || attrition ? 1 : 2,
+        choosePlay: () => {
+          const c = next();
+          return c?.kind === "play" || c?.kind === "end" ? c : undefined;
+        },
       });
       const control = new CampaignStepper(route.seed, content);
       let restored = reload(control);
@@ -56,6 +94,9 @@ for (const route of routes) {
           const cmd = route.commands[i] as Command;
           for (const s of [control, restored]) {
             const input = s.legal()[0]?.kind === "advance" ? { kind: "advance" as const } : cmd;
+            if (s === control && ["crossing", "default", "casualty"].includes(route.name)) {
+              expect(s.recommend(), "suggestion " + i).toEqual(input);
+            }
             const slot = input.kind === "play" ? input.slot : undefined;
             const ticket = s.capture(slot);
             if (slot !== undefined) {
@@ -80,7 +121,21 @@ for (const route of routes) {
         if ((control.receipt as { events?: { tier?: number }[] }).events?.some((e) => e.tier === 2))
           used = true;
       }
-      if (!balanced && route.name !== "loss") expect(used).toBe(true);
+      if (attrition) {
+        const outcomes = trace.filter(
+          (r): r is { actors: [string, number, number][]; outcome: string } =>
+            !!(r as { outcome?: string }).outcome,
+        );
+        expect(outcomes.map((r) => r.outcome)).toEqual(["victory", "victory", "victory"]);
+        expect(outcomes[1].actors.map((a) => a.slice(0, 3))).toEqual([
+          ["starter-1", 0, 58000],
+          ["starter-3", 118440, 153440],
+        ]);
+        expect(outcomes[2].actors[0][1]).toBe(0);
+        expect(restored.toJSON().participants).toEqual([["starter-1", "starter-3"]]);
+        expect(restored.toJSON().history).toHaveLength(2);
+      }
+      if (!balanced && !attrition && route.name !== "loss") expect(used).toBe(true);
       if (route.name === "loss") expect(control.state.game_over).toBe(true);
     },
     20000,
@@ -112,7 +167,7 @@ it("rejects forged, stale and duplicate completion, candidate and branch command
   reject(upgrade);
   reject({ ...upgrade, branch: "1B" });
   const fresh = reload(reload(s));
-  expect(fresh.effectiveCard(upgrade.card).effects[1].tags).toContain("shred");
+  expect(fresh.effectiveCard(upgrade.card).effects[1]).toMatchObject({ tags: ["shred"] });
   expect(new CampaignStepper(42, data).effectiveCard(upgrade.card).effects).toHaveLength(1);
   expect(s.submit(s.recommend()!, s.capture()).ok).toBe(true);
   reject({ kind: "draft", id: "draft-2-0" });

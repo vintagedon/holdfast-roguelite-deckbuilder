@@ -133,3 +133,73 @@ def test_no_raw_energy_comparison():
                         assert not re.search(
                             r"energy_cost\s*[<>]|[<>\-]=?\s*\w+\.energy_cost", line
                         ), line
+
+
+def test_generated_instances_are_unique_even_with_repeated_names():
+    from campaign.runner import run_campaign
+
+    for seed in [2244, 3126, *range(1, 501)]:
+        result = run_campaign(seed, data, limit=0)
+        assert len(set(result.starting_roster_ids)) == 2
+        assert result.region_difficulties == {f"region-{i}": i for i in range(1, 7)}
+
+
+def test_single_and_automatic_effects_are_mirrored_and_stay_distinct():
+    import copy
+
+    for card_id in ["phalanx_01", "stone_wall_01"]:
+        card = apply_card_upgrade(cards[card_id], "1A", data.upgrade_trees)
+        card = apply_card_upgrade(card, "2A_from_1A", data.upgrade_trees)
+        for player in [True, False]:
+            a, b = pair()
+            a.is_player = player
+            b.is_player = not player
+            a.current_energy = 10000
+            ally = copy.deepcopy(a)
+            ally.id = "second"
+            entities = [a, ally, b]
+            assert targets(card, a, entities) == [a, ally]
+            play_card(card, a, [ally], entities)
+            for actor in entities:
+                grants = [m for m in actor.active_modifiers if m.scope == "combat"]
+                if actor is b:
+                    assert len(grants) == int(card_id == "stone_wall_01")
+                else:
+                    assert len(grants) == 1 + int(actor is ally) + int(
+                        card_id == "phalanx_01"
+                    )
+                assert len({m.family for m in grants}) == len(grants)
+
+
+def test_empty_turns_timeout_without_creating_another_activation():
+    import pytest
+
+    a, b = pair()
+    a.card_pool = b.card_pool = []
+    battle = Battle([a], [b], cards, random.Random(0))
+    while not battle.outcome:
+        battle.commit(battle.legal()[0])
+    assert battle.turn == 200 and battle.outcome == "timeout"
+    before = battle.rng.getstate(), battle.revision
+    with pytest.raises(ValueError):
+        battle.commit({"kind": "advance"})
+    assert (battle.rng.getstate(), battle.revision) == before
+
+
+def test_direct_plus_area_uses_earlier_shred_and_never_hits_dead_twice():
+    from copy import deepcopy
+
+    a, b = pair()
+    c = deepcopy(b)
+    c.id = "another"
+    for e in (b, c):
+        e.base_stats[Stat.Defense] = 12000
+    card = cards["arcane_strike_01"]
+    for key in ("1A", "2A_from_1A", "3A_from_2A"):
+        card = apply_card_upgrade(card, key, data.upgrade_trees)
+    events = play_card(card, a, [b], [a, b, c])
+    assert [(e["id"], e["damageRaw"]) for e in events if e["type"] == "hp"] == [
+        (b.id, 15000),
+        (b.id, 11000),
+        (c.id, 8000),
+    ]

@@ -5,7 +5,7 @@ description: "Python Monte Carlo simulation for card math validation and balance
 author: "CrainBramp"
 date: "2026-03-17"
 version: "0.2.0"
-status: "M2a Complete — Resolver Engine & Combat System delivered"
+status: "Active"
 tags:
   - type: directory-readme
   - domain: [simulation, balance, monte-carlo]
@@ -29,9 +29,10 @@ simulation/
 ├── engine/                 # ResolverEngine — stat resolution, combat, encounters
 │   ├── __init__.py
 │   ├── stats.py            # calculate_stat(), apply_stacking()
-│   ├── turn_order.py       # CombatEntity, CT turn order, process_turn_start()
+│   ├── turn_order.py       # CombatEntity, CT scheduling, pools and decks
 │   ├── encounters.py       # resolve_combat(), resolve_hazard(), resolve_event(), play_card()
-│   ├── enemy_ai.py         # pick_enemy_action() — greedy AI (M2a minimal)
+│   ├── actions.py          # Targets, payment, ordered effects and expiry
+│   ├── battle.py           # One validated activation command at a time
 │   └── special_handlers.py # SPECIAL_HANDLERS dispatch dict, 3 resolver_special handlers
 ├── models/                 # Pydantic data models (M1)
 │   ├── __init__.py
@@ -41,7 +42,11 @@ simulation/
 │   ├── entity.py           # Character, Enemy, CharacterGenerationBounds
 │   ├── campaign.py         # Region, Encounter types, WorldCard, OutpostUpgrade
 │   └── flavor.py           # EpithetCondition, ElementStatMap, FlavorPools
-└── tests/                  # 192 passing tests (M1 + M2a)
+├── campaign/               # Shared loader and run_campaign
+├── generation/             # Characters, encounters, regions and enemies
+├── agents/                 # Player and enemy policies
+├── analysis/               # Aggregate campaign telemetry
+└── tests/                  # Resolver, generation and campaign regressions
     ├── __init__.py
     ├── fixtures/            # Valid/invalid JSON test fixtures
     ├── test_modifier.py
@@ -53,7 +58,7 @@ simulation/
     ├── test_stats.py
     ├── test_turn_order.py
     ├── test_encounters.py
-    ├── test_enemy_ai.py
+    ├── test_enemy_ai_v2.py
     └── test_special_handlers.py
 ```
 
@@ -81,15 +86,17 @@ Three AI heuristics play thousands of campaigns. If all three converge on the sa
 |-----------|--------|-----------|
 | M1 — Data Schemas | Complete | Pydantic models, JSON data files, 95 tests |
 | M2a — Resolver Engine & Combat | Complete | Stat resolver, CT turn order, encounter resolution, enemy AI, special handlers (+97 tests) |
-| M2b — Procedural Generation | Planned | Character gen, region gen, encounter gen from flavor pools and generation bounds |
-| M2c — Campaign Loop | Planned | Full campaign execution: region selection, world phase, draft, upgrades |
-| M2d — AI Heuristics | Planned | Aggressive/defensive/balanced player AI, real enemy AI |
+| M2b — Procedural Generation | Complete | Character gen, region gen, encounter gen from flavor pools and generation bounds |
+| M2c — Campaign Loop | Complete | Full campaign execution: region selection, world phase, draft, upgrades |
+| M2d — AI Heuristics | Complete | Aggressive/defensive/balanced player AI, real enemy AI |
 
 ---
 
-## 4. Relationship to React Frontend
+For the [07a technical review](../docs/07a-engine-handoff.md), run `/opt/agents/venv/bin/python -m pytest simulation/tests/ -v` from the repository root. The replay generator in `scripts/replay.py` records explicit choices and independent policy and shuffle RNG progression for the paired audit.
 
-The simulation's `ResolverEngine` is the authoritative implementation of combat resolution. The React frontend in `../game/` must produce identical results for the same inputs. Both consume shared JSON definitions from `../data/`.
+## 4. Relationship to GameUI Frontend
+
+The simulation's `ResolverEngine` is the authoritative implementation of combat resolution. The GameUI frontend in `../game/` must produce identical results for the same inputs. Both consume shared JSON definitions from `../data/`.
 
 The engine operates as pure functions — deterministic input/output with no side effects. This makes it testable, portable, and eventually translatable to TypeScript for the frontend.
 
@@ -102,4 +109,4 @@ The engine operates as pure functions — deterministic input/output with no sid
 | [Repository Root](../README.md) | Parent directory |
 | [Game Design Document](../docs/game-design-document.md) | Mechanical spec this implements |
 | [data/](../data/README.md) | Shared JSON definitions consumed by simulation |
-| [game/](../game/README.md) | React frontend that must match resolver behavior |
+| [game/](../game/README.md) | GameUI frontend that must match resolver behavior |

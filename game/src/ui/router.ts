@@ -11,9 +11,10 @@
  * @module ui/router
  */
 
-import type { CampaignStepper } from "../sim/campaignStepper";
-import { createShell } from "./gameui";
-import { defaultAdvance, phaseToScreen } from "./flow";
+import type { Command, Ticket, CampaignStepper } from "../sim/campaignStepper";
+import { saveCampaign } from "../systems/saveLoad";
+import { createShell, createButton } from "./gameui";
+import { describeAction, phaseToScreen, receiptPanel } from "./flow";
 import { SCREENS, type ScreenName } from "./screens";
 
 let mount: HTMLElement | null = null;
@@ -86,17 +87,46 @@ export function showScreen(name: ScreenName, stepper: CampaignStepper): void {
   // Tear down the previous screen.
   mount.innerHTML = "";
 
-  const advance = (): void => {
-    if (name === "main-menu") {
-      showScreen(phaseToScreen(stepper.phase), stepper);
-    } else {
-      defaultAdvance(stepper);
-      showScreen(phaseToScreen(stepper.phase), stepper);
+  const refresh = () => showScreen(phaseToScreen(stepper.phase), stepper);
+  const submit = (cmd: Command, ticket: Ticket) => {
+    const result = stepper.submit(cmd, ticket);
+    if (result.ok) refresh();
+    else {
+      const status = mount?.querySelector("[role=status]");
+      if (status) status.textContent = "Action rejected · " + result.reason;
     }
   };
-
-  const screen = SCREENS[name];
-  const panel = screen.render({ stepper, advance });
+  const cmd = stepper.recommend();
+  const ticket = stepper.capture(cmd?.kind === "play" ? cmd.slot : undefined);
+  const advance = () => {
+    if (name === "main-menu") refresh();
+    else if (cmd) submit(cmd, ticket);
+  };
+  const panel = SCREENS[name].render({
+    stepper,
+    advance,
+    submit,
+    refresh,
+    suggested: describeAction(stepper, cmd),
+  });
+  panel.classList.add("hf-review");
+  if (name !== "main-menu") panel.append(receiptPanel(stepper));
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  panel.prepend(status);
+  if (import.meta.env.DEV && name !== "main-menu") {
+    const save = createButton({
+      label: "Save and reload (DEV)",
+      variant: "ghost",
+      onClick: () => {
+        saveCampaign(stepper);
+        const url = new URL(location.href);
+        url.searchParams.set("resume", "1");
+        location.assign(url);
+      },
+    });
+    panel.append(save.el);
+  }
 
   const shell = createShell({
     side: "left",

@@ -106,6 +106,7 @@ export class CombatStepper {
       e.hand_slots = [];
       initializeDeck(e, e.is_alive ? (e.is_player ? cards : this.enemyCards) : {}, this.rng, true);
     }
+    this.check([]);
   }
 
   get encounterId() {

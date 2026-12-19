@@ -20,7 +20,9 @@ def audit(data, out):
     for strategy in (AggressiveAI, DefensiveAI, BalancedAI):
         for seed in range(1, 51):
             trace = []
-            run_campaign(seed, data, strategy(), trace=trace, limit=1)
+            run_campaign(
+                seed, data, strategy(), trace=trace, limit=1, audit_policy=True
+            )
             out.write(
                 compact(
                     dict(policy=strategy.__name__.lower()[:-2], seed=seed, trace=trace)
@@ -46,10 +48,12 @@ class Review(AggressiveAI):
                     return cid, key
 
 
-class Pass(Review):
+class Attrition(Review):
     def select_region(self, state, data):
         return state.region_states[-1]
 
+
+class Pass(Attrition):
     def select_party(self, state, data, region):
         return state.roster[:1]
 
@@ -62,12 +66,14 @@ def routes():
         ("crossing", 1, Review),
         ("default", 12345, Review),
         ("casualty", 88, Review),
+        ("attrition", 557, Attrition),
         ("loss", 88, Pass),
         ("controlled", 1, Review),
         ("balanced15", 15, BalancedAI),
         ("balanced42", 42, BalancedAI),
     ]:
-        data = load_game_data()
+        root = Path(__file__).resolve().parents[1]
+        data = load_game_data(root / "data", root / "mods/default/flavor")
         if name == "controlled":
             data.world_deck = [w for w in data.world_deck if w.id in LIVE_WORLD]
         trace = []
@@ -75,7 +81,7 @@ def routes():
             seed,
             data,
             policy(),
-            limit=1 if name.startswith("balanced") else 2,
+            limit=1 if name == "attrition" or name.startswith("balanced") else 2,
             trace=trace,
         )
         # Stop after the first resolved region-two fight with a live upgraded play.

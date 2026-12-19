@@ -1,7 +1,7 @@
 import type { CampaignStepperState } from "./campaignStepper";
-import { pending, upgrades } from "./campaign";
+import { pending, pool, upgrades } from "./campaign";
 import { getCurrentStat, maximumHp } from "./turnOrder";
-import { Stat, type GameData } from "./types";
+import { COMBAT_TURN_CAP, Stat, type GameData } from "./types";
 import { normalizeModifier } from "./loader";
 
 // Accidental corruption and content identity only. Saves are local, untrusted JSON.
@@ -24,6 +24,11 @@ export function validate(input: CampaignStepperState, data: GameData) {
   const { state, combat, rng, phase } = s;
   const ids = state.roster.map((c) => c.id);
   const regions = state.region_states;
+  requireValid(natural(s.encounterIndex) && s.encounterIndex < 3 && typeof s.eventDone === "boolean");
+  requireValid(
+    s.selectedRegionIndex === null ||
+      (natural(s.selectedRegionIndex) && s.selectedRegionIndex < regions.length),
+  );
   requireValid(natural(s.revision) && natural(state.resources) && natural(state.skip_tokens));
   requireValid(
     regions.length === 6 &&
@@ -34,6 +39,28 @@ export function validate(input: CampaignStepperState, data: GameData) {
       s.participants.length === state.turn_number,
   );
   requireValid(ids.length === 2 + state.drafted_characters.length && unique(ids));
+  for (const c of [...state.roster, ...s.draftCandidates]) {
+    requireValid(typeof c.name === "string" && Object.values(Stat).every((k) => natural(c.base_stats[k])));
+    normalizeModifier(c.innate_passive);
+  }
+  for (const r of regions) {
+    requireValid(
+      natural(r.research_level) &&
+        r.research_level <= r.region.research_layers.length &&
+        typeof r.conquered === "boolean",
+    );
+    r.region.modifier_stack.forEach(normalizeModifier);
+    normalizeModifier(r.region.meta_reward);
+    for (const encounter of r.region.encounters) {
+      if (encounter.type === "event") {
+        requireValid(encounter.choices.length > 0);
+        for (const c of encounter.choices) [...c.cost, ...c.effects].forEach(normalizeModifier);
+      } else if (encounter.type === "hazard") {
+        requireValid(natural(encounter.hazard_duration) && encounter.hazard_duration > 0);
+        encounter.hazard_modifiers.forEach(normalizeModifier);
+      } else requireValid(encounter.type === "combat" && encounter.enemies.length > 0);
+    }
+  }
   for (const group of [...s.participants, s.selectedPartyIds])
     requireValid(unique(group) && group.every((id) => ids.includes(id)) && group.length <= 3);
   const foes = regions.flatMap((r) =>
@@ -111,21 +138,55 @@ export function validate(input: CampaignStepperState, data: GameData) {
     (phase === "ENCOUNTER_ACTIVE" || phase === "PARTY_SELECT" || phase === "DEFEAT") === !!enc &&
       !rs?.conquered,
   );
+  requireValid(
+    enc || (s.selectedRegionIndex === null && s.encounterIndex === 0 && !s.selectedPartyIds.length),
+  );
+  if (phase === "PARTY_SELECT") requireValid(!s.selectedPartyIds.length && s.encounterIndex === 0);
   requireValid(!!combat === (phase === "ENCOUNTER_ACTIVE" && enc?.type !== "event"));
   requireValid(!s.eventDone || (phase === "ENCOUNTER_ACTIVE" && enc?.type === "event"));
   requireValid(JSON.stringify(s.party.map((e) => e.id)) === JSON.stringify(s.selectedPartyIds));
+  const playerCards = pool(data);
+  for (const e of s.party)
+    requireValid(
+      !e.ct && !e.current_energy && !e.hand.length && !e.draw_pile.length && !e.discard_pile.length,
+    );
   for (const e of [...s.party, ...(combat?.entities ?? [])]) {
+    const hero = state.roster.find((c) => c.id === e.id);
+    const foe = s.enemyRegistry.find((c) => c.id === e.id);
+    const original = hero ?? foe;
+    requireValid(
+      e.is_player === !!hero &&
+        original &&
+        original.name === e.name &&
+        Object.values(Stat).every(
+          (k) => natural(e.base_stats[k]) && e.base_stats[k] === original.base_stats[k],
+        ),
+    );
+    requireValid(JSON.stringify(e.card_pool) === JSON.stringify(hero ? playerCards : foe?.card_pool));
+    if (foe) requireValid(e.ai_heuristic === foe.ai_heuristic_tag);
     const hp = getCurrentStat(e, Stat.HP);
     requireValid(
       natural(e.ct) &&
         natural(e.current_energy) &&
         natural(hp) &&
+        e.current_hp === hp &&
         hp <= maximumHp(e) &&
         e.is_alive === hp > 0,
     );
     for (const m of e.active_modifiers) {
       normalizeModifier(m);
-      requireValid(m.duration !== 0 && m.family?.endsWith("/" + e.id) && m.sequence! <= e.application!);
+      requireValid(
+        m.duration !== 0 &&
+          m.scope &&
+          ["combat", "region", "event", "hazard", "trait", "world", "outpost"].includes(m.scope) &&
+          m.family?.startsWith(m.scope + "/") &&
+          m.family.endsWith("/" + e.id) &&
+          typeof m.periodic === "boolean" &&
+          natural(m.sequence!) &&
+          m.sequence! > 0 &&
+          natural(e.application!) &&
+          m.sequence! <= e.application!,
+      );
     }
   }
   const paidSkips = s.offers.filter((o) => !o.accept).length;
@@ -145,7 +206,11 @@ export function validate(input: CampaignStepperState, data: GameData) {
       s.offers.length + s.worldCandidates.length === Math.min(drafts * 3, worlds.length),
   );
   requireValid(!enc || phase === "PARTY_SELECT" || s.selectedPartyIds.length > 0);
+  if (phase === "ENCOUNTER_ACTIVE") requireValid(s.party.some((e) => e.is_alive));
   if (combat) {
+    requireValid(natural(combat.cutoff) && natural(combat.invalid) && combat.revision >= combat.turn);
+    if (!combat.environment) requireValid(combat.turn <= COMBAT_TURN_CAP);
+    for (const [i, e] of s.party.entries()) if (!e.is_alive) requireValid(!combat.entities[i].is_alive);
     requireValid(
       combat.encounter === rs.region.id + "/" + s.encounterIndex &&
         JSON.stringify(rng) === JSON.stringify(combat.rng),
@@ -179,6 +244,7 @@ export function validate(input: CampaignStepperState, data: GameData) {
     if (combat.environment)
       requireValid(
         enc?.type === "hazard" &&
+          combat.environment.id === "environment" &&
           natural(combat.environment.remaining) &&
           combat.environment.remaining <= enc.hazard_duration &&
           natural(combat.environment.ct) &&
@@ -190,12 +256,15 @@ export function validate(input: CampaignStepperState, data: GameData) {
           ? "defeat"
           : won
             ? "victory"
-            : !combat.environment && combat.turn >= 200 && !combat.actor
+            : !combat.environment && combat.turn >= COMBAT_TURN_CAP && !combat.actor
               ? "timeout"
               : null),
     );
     const actor = combat.entities.find((e) => e.id === combat.actor);
-    requireValid(combat.actor === null || (actor?.is_alive && !combat.outcome));
+    requireValid(
+      combat.actor === null ||
+        (actor?.is_alive && !combat.outcome && combat.turn > 0 && combat.cutoff <= (actor.application ?? 0)),
+    );
     const t = combat.selected;
     if (t)
       requireValid(

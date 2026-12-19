@@ -1,36 +1,155 @@
-/**
- * Encounter placeholder — ENCOUNTER_ACTIVE / ENCOUNTER_TRANSITION.
- *
- * @module ui/screens/encounter
- */
+import { type ScreenDefinition, type ScreenContext, makePanel, readoutLine, choice, button } from "./shared";
+import { getCurrentStat, maximumHp } from "../../sim/turnOrder";
+import { previewEvent } from "../../sim/encounters";
+import { Operation, Stat, STAT_SCALE, type Modifier } from "../../sim/types";
+import { displayCard } from "../../sim/display";
 
-import type { ScreenDefinition } from "./shared";
-import { makePanel, readoutLine } from "./shared";
+const units = (n: number) => n / STAT_SCALE;
+function term(m: Modifier) {
+  const pct = m.operation === Operation.PCT_ADD || m.operation === Operation.PCT_SUB;
+  const minus = m.operation === Operation.PCT_SUB || m.operation === Operation.FLAT_SUB;
+  const immediate = m.stat === Stat.HP && m.operation === Operation.FLAT_SUB && m.target === "SELF";
+  return (
+    (minus ? "−" : "+") +
+    (pct ? m.value + "%" : units(m.value)) +
+    " " +
+    m.stat +
+    (immediate ? " now" : m.duration > 0 ? " × " + m.duration : "")
+  );
+}
 
+function controls(ctx: ScreenContext, rows: HTMLElement[]) {
+  const s = ctx.stepper,
+    enc = s.encounter!,
+    b = s.getCombatStepper(),
+    picks = s.legal();
+  if (picks[0]?.kind === "complete") {
+    rows.push(readoutLine(b?.outcome ?? "Event resolved"));
+  } else if (enc.type === "event") {
+    for (const [i, c] of enc.choices.entries()) {
+      rows.push(
+        readoutLine(
+          "Option " +
+            (i + 1) +
+            " · Pay " +
+            c.cost.map(term).join(", ") +
+            " · Gain " +
+            c.effects.map(term).join(", "),
+        ),
+      );
+      for (const e of s.party.filter((a) => a.is_alive)) {
+        const pick = picks.find((p) => p.kind === "event" && p.choice === i && p.payer === e.id);
+        const after = previewEvent(e, c)?.payer;
+        rows.push(
+          pick && after
+            ? choice(
+                ctx,
+                "Pay " + (i + 1) + " · " + e.id + " → " + units(getCurrentStat(after, Stat.HP)) + " HP",
+                pick,
+              )
+            : readoutLine(e.id + " cannot survive the cost"),
+        );
+      }
+    }
+  } else if (b) {
+    const { entities, actor, environment } = b.snapshot();
+    if (environment)
+      rows.push(
+        readoutLine("Pulses left " + environment.remaining + " · " + environment.terms.map(term).join(", ")),
+      );
+    const active = entities.find((e) => e.id === actor);
+    if (active?.is_player) {
+      rows.push(readoutLine("Hand · select a card, then confirm its recipient"));
+      const hand = document.createElement("div");
+      for (const [i, copy] of active.hand.entries()) {
+        const slot = active.hand_slots![i],
+          ticket = s.capture(slot);
+        const card = displayCard(s.effectiveCard(copy.split("#")[0]));
+        const legal = b.getLegalTargets(ticket.battle!);
+        const el = button(
+          slot +
+            1 +
+            " · " +
+            card.name +
+            (card.upgrade_tier ? " +" + card.upgrade_tier : "") +
+            " · " +
+            card.energy_cost +
+            " Energy",
+          () => {
+            if (b.selectCard(ticket.battle!).ok) ctx.refresh();
+          },
+          !legal.length,
+        );
+        el.dataset.slot = String(slot);
+        el.title = card.effects
+          .map((m) => m.stat + " " + m.operation + " " + m.value + " " + m.target)
+          .join(", ");
+        el.style.order = String(slot);
+        hand.append(el);
+      }
+      hand.className = "hf-hand";
+      for (const child of Array.from(hand.children))
+        (child as HTMLElement).style.gridColumn = String(Number((child as HTMLElement).dataset.slot) + 1);
+      rows.push(hand);
+      if (b.selection) {
+        const selected = b.selection;
+        for (const p of picks)
+          if (p.kind === "play" && p.copy === selected.copy) {
+            const preview = b
+              .previewPlay(selected, p.target)
+              .events.flatMap((e) =>
+                "damageRaw" in e
+                  ? [e.id + " " + units(e.healingRaw - e.damageRaw) + " HP"]
+                  : e.type === "grant"
+                    ? [e.id + " " + e.term.stat]
+                    : [],
+              );
+            const el = choice(ctx, "Confirm · " + (p.target ?? "automatic") + " " + preview.join(", "), p);
+            el.dataset.target = p.target ?? "automatic";
+            rows.push(el);
+          }
+        rows.push(
+          button("Cancel", () => {
+            b.cancelSelection();
+            ctx.refresh();
+          }),
+        );
+      }
+      rows.push(choice(ctx, "End turn", { kind: "end" }));
+    } else rows.push(readoutLine(active ? "Enemy acting" : "Next · " + (b.previewTurnOrder(1)[0] ?? "")));
+  }
+}
 export const encounterScreen: ScreenDefinition = {
   name: "encounter",
   render(ctx) {
-    const { stepper } = ctx;
-    const snap = stepper.toJSON();
-    const regionIndex = stepper.selectedRegionIndex ?? 0;
-    const region = stepper.state.region_states[regionIndex];
-    const encounters = region?.region.encounters.length ?? 0;
-    const lines = stepper.selectedPartyIds.map((id) => {
-      const character = stepper.state.roster.find((c) => c.id === id);
-      return `Deployed: ${character?.name ?? id}`;
-    });
-    return makePanel({
-      accent: "danger",
-      title: "Encounter",
-      readout: `${region?.region.name ?? "Region"} · encounter ${snap.encounterIndex + 1}/${encounters}`,
-      body: [
-        readoutLine(`Phase: ${stepper.phase}`),
-        ...lines.map(readoutLine),
-        readoutLine("Combat renders in spec 03. This placeholder auto-resolves the encounter on advance."),
-      ],
-      advanceLabel: "Resolve Encounter",
-      advanceAccent: "danger",
+    const s = ctx.stepper,
+      b = s.getCombatStepper();
+    const rows = s.party.map((e) =>
+      readoutLine(
+        (e.id === b?.currentActor ? "▶ " : "") +
+          (e.is_player ? "Ally " : "Foe ") +
+          e.name +
+          " · " +
+          e.id +
+          (e.is_alive
+            ? " · HP " +
+              units(getCurrentStat(e, Stat.HP)) +
+              "/" +
+              units(maximumHp(e)) +
+              " · Energy " +
+              units(e.current_energy)
+            : " · fallen"),
+      ),
+    );
+    controls(ctx, rows);
+    const panel = makePanel({
+      title: s.encounter!.name,
+      readout: s.encounter!.narrative_position + " · " + s.encounter!.type,
+      body: rows,
+      advanceLabel: ctx.suggested,
       onAdvance: ctx.advance,
     });
+    if (b?.selection) panel.querySelector<HTMLButtonElement>("[data-advance]")!.disabled = true;
+    return panel;
   },
 };

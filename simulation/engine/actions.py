@@ -1,6 +1,6 @@
 """Recipient selection and resource transactions shared by both sides."""
 
-from engine.stats import apply_stacking
+from engine.stats import apply_stacking, calculate_stat
 from engine.turn_order import (
     CombatEntity,
     change_hp,
@@ -159,7 +159,14 @@ def play_card(card, caster, picks, all_entities):
                 amount = (
                     m.value
                     if m.operation == Op.FLAT_ADD
-                    else -max(0, m.value + power - get_current_stat(e, Stat.Defense))
+                    else -max(
+                        0,
+                        m.value
+                        + power
+                        - calculate_stat(
+                            e.base_stats[Stat.Defense], mods, Stat.Defense
+                        ),
+                    )
                 )
                 hp_event(e, amount, events, "hp", card.id)
                 if "cleanse" in m.tags:

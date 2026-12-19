@@ -29,6 +29,8 @@ Both `simulation/` and `game/` consume `data/`. The simulation's ResolverEngine 
 
 ## Current State
 
+- **07a delivery review** — [Engine handoff](docs/07a-engine-handoff.md) covers live region play, v2 saves, seed 1’s earned crossing and 16 pending world pairs. Local review only. Prepare public data before browser runs. Earlier milestone notes below remain historical.
+
 - **Phase:** M4b first playable; spec 06 Amendment 1 card-presentation v2 complete on the full-DOM GameUI dark-fantasy frontend
 - **GDD:** v1.1 (flavor system, tags, fixed-point arithmetic)
 - **Tests:** 367 passing (`pytest simulation/tests/` from repo root); 101 passing (`cd game && npm test`); 8 dark-fantasy screen baselines (`cd game && npm run test:screens:check`); build-output acceptance gate (`cd game && npm run test:screens:build`)

@@ -240,6 +240,7 @@ export function recruit(data: GameData, rng: SeededRng, turn: number) {
 
 export interface BatchOptions {
   trace?: unknown[];
+  auditPolicy?: boolean;
   choosePlay?: import("./encounters").BattleOptions["choosePlay"];
   limit?: number;
 }
@@ -262,7 +263,14 @@ export function runCampaign(
     skipped: string[] = [],
     order: string[] = [];
   const history: [string, string][] = [];
-  const record = (cmd: object, payload?: object) => options.trace?.push(frame(state, rng, cmd, payload));
+  const record = (cmd: object, payload?: object) => {
+    if (!options.trace) return;
+    if (options.auditPolicy) {
+      const { index, mt } = state.rng.getState();
+      payload = { ...payload, policyRng: [index, mt[0], mt[623]] };
+    }
+    options.trace.push(frame(state, rng, cmd, payload));
+  };
   let total = 0,
     spent = 0;
   initialize(state, data, rng, registry);

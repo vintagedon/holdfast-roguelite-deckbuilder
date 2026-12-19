@@ -164,7 +164,13 @@ def _evaluate_world_card_net_impact(card_mods: list[Modifier]) -> int:
 
 
 def run_campaign(
-    seed: int, game_data: GameData, strategy=None, *, trace=None, limit=6
+    seed: int,
+    game_data: GameData,
+    strategy=None,
+    *,
+    trace=None,
+    limit=6,
+    audit_policy=False,
 ) -> CampaignResult:
     """
     Execute one full campaign.
@@ -249,6 +255,9 @@ def run_campaign(
 
     def record(cmd, **payload):
         if trace is not None:
+            if audit_policy:
+                policy = state.rng.getstate()[1]
+                payload["policyRng"] = [policy[-1], policy[0], policy[623]]
             mt = rng.getstate()[1]
             trace.append(
                 dict(
@@ -282,17 +291,32 @@ def run_campaign(
         world=[w.id for w in remaining_world_deck],
     )
     while not state.game_over and state.turn_number < limit:
-        if strategy:
-            while (rs := strategy.select_research(state, game_data)) is not None:
-                if rs.conquered or rs.research_level >= 4:
-                    break
-                price = rs.region.research_layers[rs.research_level].cost
-                if state.resources < price:
-                    break
-                state.resources -= price
-                resources_spent += price
-                rs.research_level += 1
-                record(dict(kind="research", region=rs.region.id))
+        while True:
+            available = [
+                r
+                for r in state.unconquered_regions
+                if r.research_level < len(r.region.research_layers)
+                and r.region.research_layers[r.research_level].cost <= state.resources
+            ]
+            rs = (
+                strategy.select_research(state, game_data)
+                if strategy
+                else min(
+                    available,
+                    key=lambda r: r.region.research_layers[r.research_level].cost,
+                    default=None,
+                )
+            )
+            if rs is None or not any(rs is r for r in available):
+                break
+            price = rs.region.research_layers[rs.research_level].cost
+            state.resources -= price
+            resources_spent += price
+            rs.research_level += 1
+            state.campaign_log.append(
+                f"Researched {rs.region.name} to level {rs.research_level} (cost {price})"
+            )
+            record(dict(kind="research", region=rs.region.id))
         rs = (
             strategy.select_region(state, game_data)
             if strategy

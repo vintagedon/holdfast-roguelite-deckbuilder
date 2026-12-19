@@ -18,6 +18,7 @@ if str(SIM) not in sys.path:
 from agents.heuristics import AggressiveAI  # noqa: E402
 from campaign.loader import load_game_data  # noqa: E402
 from campaign.runner import character_to_combat_entity, enemy_data_to_combat_entity, run_campaign  # noqa: E402
+from engine.battle import Battle  # noqa: E402
 from engine.encounters import resolve_combat  # noqa: E402
 from engine.stats import calculate_stat  # noqa: E402
 from models.enums import Operation, Stacking, Stat, Target  # noqa: E402
@@ -108,6 +109,23 @@ def stat_fixture() -> list[dict]:
     return result
 
 
+def deal_fixture(data) -> list:
+    """Record every live Vanguard deal through exhaustion. Vanguard passes against the live enemy AI."""
+    hero = character_to_combat_entity(data.characters[0], [], [])
+    hero.card_pool = list(data.cards_by_id)[:15]
+    enemy = enemy_data_to_combat_entity(data.enemies_by_id["scavenger_patrol"], 1)
+    battle = Battle([hero], [enemy], data.cards_by_id, random.Random(42))
+    records = []
+    while len(records) < 6 and not battle.outcome:
+        battle.commit(battle.legal()[-1] if battle.active is hero else battle.recommend())
+        if battle.active is hero:
+            mt = battle.rng.getstate()[1]
+            records.append(dict(turn=battle.turn, rng=[mt[-1], mt[0], mt[623]],
+                                piles=[[e.hand[:], e.draw_pile[:], e.discard_pile[:]] for e in battle.entities]))
+    assert len(records) == 6 and len(hero.draw_pile) == 23 and not hero.discard_pile
+    return records
+
+
 def combat_fixture(game_data) -> dict:
     character = game_data.characters[0]
     enemy_data = game_data.enemies_by_id["scavenger_patrol"]
@@ -149,6 +167,7 @@ def main() -> int:
     game_data = load_game_data(ROOT / "data", ROOT / "mods" / "default" / "flavor")
     dump(FIXTURE_DIR / "rng_sequence.json", rng_fixture())
     dump(FIXTURE_DIR / "stat_calculations.json", stat_fixture())
+    dump(FIXTURE_DIR / "deal_seed_42.json", deal_fixture(game_data))
     dump(FIXTURE_DIR / "combat_seed_42.json", combat_fixture(game_data))
     dump(FIXTURE_DIR / "campaign_seed_42.json", campaign_fixture(game_data))
     return 0

@@ -1,33 +1,26 @@
-/**
- * World phase placeholder — WORLD_PHASE / RESEARCH_PHASE.
- *
- * @module ui/screens/world
- */
-
-import { CampaignStepperPhase } from "../../sim/campaignStepper";
-import type { ScreenDefinition } from "./shared";
-import { makePanel, readoutLine } from "./shared";
-
+import { type ScreenDefinition, choice, makePanel, readoutLine } from "./shared";
+import { describeAction } from "../flow";
 export const worldScreen: ScreenDefinition = {
   name: "world",
   render(ctx) {
-    const { stepper } = ctx;
-    const isWorld = stepper.phase === CampaignStepperPhase.WORLD_PHASE;
-    const snap = stepper.toJSON();
+    const s = ctx.stepper,
+      w = s.offer;
+    const rows = w
+      ? [
+          readoutLine(w.description),
+          readoutLine(
+            w.pending
+              ? "Pending rule · neither effect applies in this build."
+              : "Both effects apply in future regions.",
+          ),
+          ...s.legal().map((cmd) => choice(ctx, describeAction(s, cmd), cmd)),
+        ]
+      : [readoutLine("Choose your next region on the map.")];
     return makePanel({
-      accent: "pink",
-      title: isWorld ? "World Phase" : "Research Phase",
-      readout: `Skip tokens ${stepper.state.skip_tokens} · ${stepper.phase}`,
-      body: [
-        readoutLine(
-          isWorld
-            ? `${snap.worldCandidates.length} world card(s) offered. Accept applies its modifiers.`
-            : "Research layers unlock region information. This placeholder ends the phase on advance.",
-        ),
-        readoutLine("The world screen (spec 04) replaces this placeholder."),
-      ],
-      advanceLabel: isWorld ? "Accept World Card" : "End Research",
-      advanceAccent: "pink",
+      title: w?.name ?? "World phase complete",
+      readout: "Skip tokens " + s.state.skip_tokens,
+      body: rows,
+      advanceLabel: ctx.suggested,
       onAdvance: ctx.advance,
     });
   },
