@@ -12,8 +12,15 @@ from engine.turn_order import (
     CT_THRESHOLD,
     get_current_stat,
     tick_until_next_turn,
-    process_turn_start,
 )
+from engine.actions import start, expire, scoped
+
+
+def activate(e):
+    events = []
+    cutoff = start(e, events)
+    expire(e, cutoff, events)
+    return [ev["type"] for ev in events]
 
 
 def make_mod(stat, operation, value, duration=-1, stacking=Stacking.replace, tags=None):
@@ -126,7 +133,7 @@ class TestProcessTurnStart:
         """current_energy is set to calculated Energy stat on turn start."""
         e = make_entity("A", speed=100000, energy=3000)
         e.current_energy = 0
-        process_turn_start(e)
+        activate(e)
         assert e.current_energy == 3000
 
     def test_modifier_duration_decrements(self):
@@ -134,24 +141,24 @@ class TestProcessTurnStart:
         mod = make_mod(Stat.Power, Operation.FLAT_ADD, 5000, duration=3)
         e = make_entity("A", speed=100000)
         e.active_modifiers = [mod]
-        process_turn_start(e)
+        activate(e)
         assert e.active_modifiers[0].duration == 2
 
     def test_modifier_expires_after_duration(self):
-        """Modifier with duration 1 is gone after turn start (decrements to 0, then removed)."""
+        """Modifier with duration 1 is gone after turn end (decrements to 0, then removed)."""
         mod = make_mod(Stat.Power, Operation.FLAT_ADD, 5000, duration=1)
         e = make_entity("A", speed=100000)
         e.active_modifiers = [mod]
-        process_turn_start(e)
+        activate(e)
         assert len(e.active_modifiers) == 0
 
     def test_modifier_duration_3_gone_after_3_turns(self):
-        """Modifier with duration 3 should be gone after 3 turn starts."""
+        """Modifier with duration 3 should be gone after 3 turn ends."""
         mod = make_mod(Stat.Power, Operation.FLAT_ADD, 5000, duration=3)
         e = make_entity("A", speed=100000)
         e.active_modifiers = [mod]
         for _ in range(3):
-            process_turn_start(e)
+            activate(e)
         assert len(e.active_modifiers) == 0
 
     def test_permanent_modifier_persists(self):
@@ -160,7 +167,7 @@ class TestProcessTurnStart:
         e = make_entity("A", speed=100000)
         e.active_modifiers = [mod]
         for _ in range(10):
-            process_turn_start(e)
+            activate(e)
         assert len(e.active_modifiers) == 1
         assert e.active_modifiers[0].duration == -1
 
@@ -169,7 +176,9 @@ class TestProcessTurnStart:
         # Add a HP reduction modifier (DoT)
         dot = make_mod(Stat.HP, Operation.FLAT_SUB, 20000, duration=3)
         e = make_entity("A", speed=100000, hp=50000)
-        e.active_modifiers = [dot]
+        scoped([e], [dot], "combat", "burn")
+        assert get_current_stat(e, Stat.HP) == 50000
+        start(e, [])
         effective_hp = get_current_stat(e, Stat.HP)
         assert effective_hp == 30000  # 50000 - 20000
 
@@ -177,11 +186,11 @@ class TestProcessTurnStart:
         """Entity with HP mod that makes effective HP <= 0 is marked dead at turn start."""
         dot = make_mod(Stat.HP, Operation.FLAT_SUB, 60000, duration=3)
         e = make_entity("A", speed=100000, hp=50000)
-        e.active_modifiers = [dot]
+        scoped([e], [dot], "combat", "burn")
         assert e.is_alive is True
-        logs = process_turn_start(e)
+        logs = activate(e)
         assert e.is_alive is False
-        assert any("died" in log for log in logs)
+        assert "death" in logs
 
     def test_speed_buff_changes_turn_frequency(self):
         """Entity with PCT_ADD Speed 50 modifier gets 50% more turns."""
@@ -205,17 +214,17 @@ class TestProcessTurnStart:
         assert a_turns > b_turns
 
     def test_expired_modifier_log_message(self):
-        """process_turn_start logs when modifiers expire."""
+        """An activation logs when modifiers expire."""
         mod = make_mod(Stat.Power, Operation.FLAT_ADD, 5000, duration=1)
         e = make_entity("A", speed=100000)
         e.active_modifiers = [mod]
-        logs = process_turn_start(e)
-        assert any("expired" in log for log in logs)
+        logs = activate(e)
+        assert "expire" in logs
 
     def test_energy_refreshes_with_modifier(self):
         """current_energy reflects Energy stat including active modifiers."""
         energy_buff = make_mod(Stat.Energy, Operation.FLAT_ADD, 1000, duration=-1)
         e = make_entity("A", speed=100000, energy=3000)
         e.active_modifiers = [energy_buff]
-        process_turn_start(e)
+        activate(e)
         assert e.current_energy == 4000

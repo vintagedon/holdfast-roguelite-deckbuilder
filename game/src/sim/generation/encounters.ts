@@ -61,6 +61,7 @@ function generateCombat(
   const enemies: string[] = [];
   const enemyCards: string[] = [];
   const add = (enemy: Enemy) => {
+    if (options.enemyRegistry) enemy = {...enemy, id: `enemy-${options.enemyRegistry.size}:${enemy.id}`};
     enemies.push(enemy.id);
     enemyCards.push(...enemy.card_pool);
     options.enemyRegistry?.set(enemy.id, enemy);

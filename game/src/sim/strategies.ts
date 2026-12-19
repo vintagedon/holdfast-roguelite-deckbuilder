@@ -1,4 +1,4 @@
-import { getCurrentStat } from "./turnOrder";
+import { getCurrentStat, costRaw, maximumHp } from "./turnOrder";
 import { AiHeuristic, Operation, STAT_SCALE, Stat, Target, type Card, type CampaignState, type Character, type CombatEntity, type EventChoice, type GameData, type Modifier, type RegionState, type UpgradeEntry, type WorldCard } from "./types";
 import type { SeededRng } from "./rng";
 
@@ -19,6 +19,10 @@ export interface PlayerStrategy {
 
 export function damageScore(card: Card): number {
   return card.effects.filter((effect) => effect.stat === Stat.HP && effect.operation === Operation.FLAT_SUB).reduce((sum, effect) => sum + effect.value, 0);
+}
+
+function healingScore(card: Card) {
+  return card.effects.filter(m=>m.stat===Stat.HP && m.operation===Operation.FLAT_ADD).reduce((sum,m)=>sum+m.value,0);
 }
 
 function isHealingCard(card: Card): boolean {
@@ -46,12 +50,12 @@ function netModifierImpact(mods: Modifier[]): number {
 }
 
 function affordable(caster: CombatEntity, cards: Card[]): Card[] {
-  return cards.filter((card) => card.energy_cost <= caster.current_energy);
+  return cards.filter((card) => costRaw(card) <= caster.current_energy);
 }
 
 function hpRatio(entity: CombatEntity): number {
   const currentHp = getCurrentStat(entity, Stat.HP);
-  const maxHp = entity.base_stats[Stat.HP] ?? currentHp;
+  const maxHp = maximumHp(entity);
   return maxHp <= 0 ? 100 : Math.floor(currentHp * 100 / maxHp);
 }
 
@@ -113,7 +117,7 @@ export class AggressiveAI implements PlayerStrategy {
     if (!livingEnemies.length || !cards.length) return null;
     if (hpRatio(caster) < 25) {
       const heals = cards.filter(isHealingCard);
-      if (heals.length) return [heals.reduce((best, current) => damageScore(current) > damageScore(best) ? current : best), [caster]];
+      if (heals.length) return [heals.reduce((best, current) => healingScore(current) > healingScore(best) ? current : best), [caster]];
     }
     const bestDamage = Math.max(...cards.map(damageScore), 0);
     const score = (card: Card): number => {
@@ -185,7 +189,7 @@ export class DefensiveAI extends AggressiveAI {
     if (!livingEnemies.length || !cards.length) return null;
     if (hpRatio(caster) < 30) {
       const heals = cards.filter(isHealingCard);
-      if (heals.length) return [heals.reduce((best, current) => damageScore(current) > damageScore(best) ? current : best), [livingAllies.reduce((a, b) => getCurrentStat(b, Stat.HP) < getCurrentStat(a, Stat.HP) ? b : a)]];
+      if (heals.length) return [heals.reduce((best, current) => healingScore(current) > healingScore(best) ? current : best), [livingAllies.reduce((a, b) => getCurrentStat(b, Stat.HP) < getCurrentStat(a, Stat.HP) ? b : a)]];
     }
     const damageCards = cards.filter((card) => damageScore(card) > 0);
     if (damageCards.length) {

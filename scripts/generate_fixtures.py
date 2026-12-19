@@ -143,8 +143,8 @@ def campaign_fixture(game_data) -> dict:
 
 
 def main() -> int:
-    if platform.python_version_tuple()[0:2] != ("3", "12"):
-        raise SystemExit(f"Python 3.12.x required, got {platform.python_version()}")
+    if platform.python_version_tuple()[0:2] != ("3", "14"):
+        raise SystemExit(f"Python 3.14.x required, got {platform.python_version()}")
     FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
     game_data = load_game_data(ROOT / "data", ROOT / "mods" / "default" / "flavor")
     dump(FIXTURE_DIR / "rng_sequence.json", rng_fixture())

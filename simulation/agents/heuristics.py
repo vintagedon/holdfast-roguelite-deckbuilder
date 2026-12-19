@@ -7,7 +7,7 @@ from models.card import Card, UpgradeEntry
 from models.campaign import WorldCard, EventChoice
 from models.modifier import Modifier, STAT_SCALE
 from models.enums import Stat, Operation, Target
-from engine.turn_order import CombatEntity, get_current_stat
+from engine.turn_order import cost_raw, maximum_hp, CombatEntity, get_current_stat
 from campaign.state import CampaignState, RegionState
 from campaign.loader import GameData
 from campaign.runner import pick_greedy_upgrade
@@ -67,7 +67,7 @@ def _net_modifier_impact(mods: list[Modifier]) -> int:
 
 
 def _affordable_cards(caster: CombatEntity, cards: list[Card]) -> list[Card]:
-    return [c for c in cards if c.energy_cost <= caster.current_energy]
+    return [c for c in cards if cost_raw(c) <= caster.current_energy]
 
 
 def _hp_ratio(entity: CombatEntity) -> int:
@@ -75,7 +75,7 @@ def _hp_ratio(entity: CombatEntity) -> int:
     Both get_current_stat and base_stats are in STAT_SCALE units, so the ratio
     is scale-independent. Returns 100 if max_hp is 0 to avoid division by zero."""
     current_hp = get_current_stat(entity, Stat.HP)
-    max_hp = entity.base_stats.get(Stat.HP, current_hp)
+    max_hp = maximum_hp(entity)
     if max_hp <= 0:
         return 100
     return current_hp * 100 // max_hp

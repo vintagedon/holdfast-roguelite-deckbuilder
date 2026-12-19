@@ -8,10 +8,10 @@ def apply_stacking(modifiers: list[Modifier]) -> list[Modifier]:
     """Collapse modifier list per stacking rules, grouped by (stat, operation)."""
     groups: dict[tuple, list[Modifier]] = defaultdict(list)
     for m in modifiers:
-        groups[(m.stat, m.operation)].append(m)
+        groups[(m.stat, m.operation, getattr(m, "family", None))].append(m)
 
     result = []
-    for (stat, op), group in groups.items():
+    for group in groups.values():
         stacking = group[-1].stacking  # use the last one's stacking rule
         if stacking == Stacking.stack:
             result.extend(group)
@@ -34,7 +34,7 @@ def calculate_stat(base: int, modifiers: list[Modifier], stat: Stat = Stat.HP) -
     Speed percentage bonuses are capped at SPEED_PCT_CAP to prevent CT feedback loops.
     """
     # 1. Filter to matching stat
-    stat_mods = [m for m in modifiers if m.stat == stat]
+    stat_mods = [m for m in modifiers if m.stat == stat and not getattr(m, "periodic", False)]
 
     # 2. Apply stacking rules
     stat_mods = apply_stacking(stat_mods)

@@ -34,8 +34,9 @@ describe("encounters", () => {
     const caster = entity("caster", true);
     const target = entity("target", false);
     playCard(strike, caster, [target], [caster, target]);
-    expect(target.base_stats.HP).toBe(27_000);
-    expect(caster.current_energy).toBe(2_999);
+    expect(target.base_stats.HP).toBe(50_000);
+    expect(target.current_hp).toBe(27_000);
+    expect(caster.current_energy).toBe(2_000);
   });
 
   it("terminates combat when enemies die", () => {

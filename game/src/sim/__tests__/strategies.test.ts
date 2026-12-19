@@ -11,7 +11,7 @@ const entity = (id: string, hp: number, power: number): CombatEntity => ({
   is_player: true,
   card_pool: [],
   is_alive: true,
-  current_energy: 3,
+  current_energy: 3000,
   draw_pile: [],
   hand: [],
   discard_pile: []
@@ -53,7 +53,7 @@ describe("AI strategies", () => {
   it("balanced prioritizes healing when an ally is below 40 percent HP", () => {
     const actor = entity("actor", 100_000, 20_000);
     const ally = entity("ally", 100_000, 1_000);
-    ally.active_modifiers = [{ stat: Stat.HP, operation: Operation.FLAT_SUB, value: 70_000, duration: -1, target: Target.SELF, stacking: Stacking.stack, tags: [] }];
+    ally.current_hp = 30000;
     const enemy = entity("enemy", 100_000, 1_000);
     enemy.is_player = false;
     const action = new BalancedAI().selectCard(actor, [strike, heal], [actor, ally], [enemy]);

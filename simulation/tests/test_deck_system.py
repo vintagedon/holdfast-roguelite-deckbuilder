@@ -39,7 +39,7 @@ def make_entity(id, hp=100, speed=100000, energy=10, is_player=True, card_pool=N
             Stat.Speed: speed,
             Stat.Power: 0,
             Stat.Defense: 0,
-            Stat.Energy: energy,
+            Stat.Energy: energy * STAT_SCALE,
         },
         is_player=is_player,
         card_pool=card_pool or [],

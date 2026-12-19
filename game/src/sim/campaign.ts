@@ -125,11 +125,12 @@ export function runCampaign(seed: number, gameData: GameData, strategyInput: AiH
 
   for (let difficulty = 1; difficulty <= 6; difficulty += 1) {
     const region = generateRegion(rng, difficulty, allCardIds, gameData.flavor, { regionAdjectives: gameData.flavor.region_adjectives, enemyRegistry, cardsById: localCards });
+    region.id = `region-${difficulty}`;
     state.region_states.push({ region, conquered: false, research_level: 0, assigned_difficulty: difficulty });
     regionDifficulties[region.id] = difficulty;
   }
 
-  const candidates = Array.from({ length: 5 }, () => generateCharacter(rng, gameData.generation_bounds, gameData.flavor))
+  const candidates = Array.from({ length: 5 }, () => generateCharacter(rng, gameData.generation_bounds, gameData.flavor)).map((c, i) => ({...c, id: `starter-${i}`}))
     .sort((a, b) => Object.values(b.base_stats).reduce((sum, value) => sum + value, 0) - Object.values(a.base_stats).reduce((sum, value) => sum + value, 0));
   for (const starter of candidates.slice(0, 2)) {
     state.roster.push(starter);

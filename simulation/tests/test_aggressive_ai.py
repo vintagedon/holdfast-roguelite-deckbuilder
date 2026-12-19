@@ -45,7 +45,7 @@ def make_entity(id, hp, max_hp=None, speed=100000, power=0, energy=10, is_player
         is_player=is_player,
         card_pool=[],
         active_modifiers=[],
-        current_energy=energy,
+        current_energy=energy * STAT_SCALE,
     )
 
 
@@ -55,29 +55,8 @@ class TestAggressiveAI:
 
     def test_emergency_heal(self):
         """AggressiveAI plays a heal card when caster is below 25% HP."""
-        # Caster at 20% HP (20/100)
-        caster = make_entity("player", hp=20 * STAT_SCALE, max_hp=100 * STAT_SCALE)
-        # Manually set base_stats so hp_ratio computes correctly
-        caster.base_stats[Stat.HP] = 100 * STAT_SCALE  # max
-        # Reduce current HP via modifier — use a simpler approach: set base_stats low
-        caster2 = make_entity("player", hp=20, max_hp=100)
-        # caster2's base_stats[HP] is the "max"; we need current HP to be low
-        # Use a modified entity where base_stat represents current HP
-        # hp_ratio uses get_current_stat(HP) / base_stats[HP]
-        # get_current_stat = calculate_stat(base_stats[HP], modifiers) with no mods = base_stats[HP]
-        # So to have 20% HP: base_stats[HP] = 20 * STAT_SCALE, and we need "max" = 100 * STAT_SCALE
-        # But hp_ratio uses entity.base_stats.get(Stat.HP, current_hp) as max_hp
-        # Since there are no modifiers, current_hp == base_stats[HP], so ratio = 100%
-        # To simulate low HP: we need base_stats to differ from max. We can set a FLAT_SUB modifier.
-        from models.modifier import Modifier
-        damage_mod = Modifier(
-            stat=Stat.HP, operation=Operation.FLAT_SUB,
-            value=80 * STAT_SCALE,  # -80 HP damage taken
-            duration=-1, target=Target.SELF, stacking=Stacking.stack, tags=[],
-        )
-        caster = make_entity("player", hp=100, max_hp=100)
-        caster.active_modifiers = [damage_mod]
-
+        caster = make_entity("player", hp=20, max_hp=100)
+        caster.current_hp = 20000
         heal = make_heal_card("heal", cost=1, heal=20)
         damage = make_damage_card("strike", cost=1, damage=15)
         enemy = make_entity("enemy", hp=50, is_player=False)

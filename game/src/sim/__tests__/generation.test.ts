@@ -37,7 +37,7 @@ describe("procedural generation parity", () => {
     expect(generateEncounter(new SeededRng(300), NarrativePosition.approach, 2, cardIds, data.flavor, { enemyRegistry, cardsById: data.cards_by_id }).type).toBe("hazard");
     expect(generateEncounter(new SeededRng(300), NarrativePosition.settlement, 2, cardIds, data.flavor, { enemyRegistry, cardsById: data.cards_by_id }).type).toBe("combat");
     const stronghold = generateEncounter(new SeededRng(300), NarrativePosition.stronghold, 2, cardIds, data.flavor, { enemyRegistry, cardsById: data.cards_by_id });
-    expect(stronghold).toMatchObject({ type: "combat", enemies: ["oracle_summit_3649"] });
+    expect(stronghold).toMatchObject({ type: "combat", enemies: [expect.stringMatching(/^enemy-\d+:oracle_summit_3649$/)] });
   });
 
   it("generates the Python seed 400 region structure", async () => {
@@ -55,6 +55,6 @@ describe("procedural generation parity", () => {
       meta_reward: { stat: "HP", operation: "FLAT_ADD", value: 1_000 }
     });
     expect(region.encounters.map((encounter) => encounter.type)).toEqual(["event", "combat", "combat"]);
-    expect([...enemyRegistry.keys()].sort()).toEqual(["channeler_caverns_9951", "knight_wastes_1431", "knight_wilds_9380"]);
+    expect([...enemyRegistry.keys()].map(id => id.split(":")[1]).sort()).toEqual(["channeler_caverns_9951", "knight_wastes_1431", "knight_wilds_9380"]);
   });
 });

@@ -1,5 +1,5 @@
 import { calculateStat } from "./stats";
-import { CT_THRESHOLD, HAND_SIZE, Stat, type Card, type CombatEntity } from "./types";
+import { CT_THRESHOLD, HAND_SIZE, STAT_SCALE, type Modifier, Stat, type Card, type CombatEntity } from "./types";
 import type { SeededRng } from "./rng";
 
 export function createCombatEntity(partial: Partial<CombatEntity> & Pick<CombatEntity, "id" | "name" | "base_stats">): CombatEntity {
@@ -18,7 +18,29 @@ export function createCombatEntity(partial: Partial<CombatEntity> & Pick<CombatE
   };
 }
 
+export const costRaw = (card: Card): number => card.energy_cost * STAT_SCALE;
+
+export function maximumHp(e: CombatEntity): number {
+  return Math.max(STAT_SCALE, calculateStat(e.base_stats.HP, e.active_modifiers, Stat.HP));
+}
+
+export function changeHp(e: CombatEntity, amount: number): number {
+  const before = getCurrentStat(e, Stat.HP);
+  e.current_hp = e.is_alive ? Math.min(maximumHp(e), Math.max(0, before + amount)) : 0;
+  e.is_alive = e.current_hp > 0;
+  return e.current_hp - before;
+}
+
+export function replaceModifiers(e: CombatEntity, mods: Modifier[]) {
+  const old = maximumHp(e);
+  const hp = getCurrentStat(e, Stat.HP);
+  e.active_modifiers = mods;
+  const next = maximumHp(e);
+  e.current_hp = hp ? Math.min(next, Math.max(1, Math.floor(hp * next / old))) : 0;
+}
+
 export function getCurrentStat(entity: CombatEntity, stat: Stat): number {
+  if (stat === Stat.HP) return entity.is_alive ? entity.current_hp ?? maximumHp(entity) : 0;
   return calculateStat(entity.base_stats[stat], entity.active_modifiers, stat);
 }
 
@@ -60,28 +82,12 @@ export function tickUntilNextTurn(entities: CombatEntity[]): CombatEntity {
   return actor;
 }
 
-export function processTurnStart(entity: CombatEntity, _encounterTurn = 0): string[] {
-  const logs: string[] = [];
-  entity.active_modifiers = entity.active_modifiers.map((modifier) =>
-    modifier.duration > 0 ? { ...modifier, duration: modifier.duration - 1 } : modifier
-  );
-  const expired = entity.active_modifiers.filter((modifier) => modifier.duration === 0);
-  entity.active_modifiers = entity.active_modifiers.filter((modifier) => modifier.duration !== 0);
-  if (expired.length > 0) logs.push(`${entity.name}: ${expired.length} modifier(s) expired`);
-  if (entity.is_alive && getCurrentStat(entity, Stat.HP) <= 0) {
-    entity.is_alive = false;
-    logs.push(`${entity.name} has died`);
-  }
-  entity.current_energy = getCurrentStat(entity, Stat.Energy);
-  return logs;
-}
-
-export function initializeDeck(entity: CombatEntity, cardsById: Record<string, Card>, rng: Pick<SeededRng, "shuffle">): void {
+export function initializeDeck(entity: CombatEntity, cardsById: Record<string, Card>, rng: Pick<SeededRng, "shuffle">, copiesBySlot=false): void {
   const deck: string[] = [];
   for (const cardId of entity.card_pool) {
     const card = cardsById[cardId];
     if (card) {
-      for (let i = 0; i < (card.deck_copies ?? 1); i += 1) deck.push(cardId);
+      for (let i = 0; i < (card.deck_copies ?? 1); i += 1) deck.push(copiesBySlot ? `${cardId}#${deck.length}` : cardId);
     }
   }
   rng.shuffle(deck);

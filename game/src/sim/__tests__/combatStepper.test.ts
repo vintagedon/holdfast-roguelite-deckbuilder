@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CombatStepper, CombatStepperStatus } from "../combatStepper";
+import { CombatStepper } from "../combatStepper";
 import { Operation, Stacking, Stat, Target, type Card, type CombatEntity } from "../types";
 
 const entity = (id: string, player: boolean, hp = 50_000): CombatEntity => ({
@@ -28,36 +28,67 @@ const strike: Card = {
   upgrade_paths: {}
 };
 
-describe("CombatStepper", () => {
-  it("advances to a player card selection with turn and hand events", () => {
-    const stepper = new CombatStepper([entity("hero", true)], [entity("enemy", false)], { strike }, { seed: 7 });
-    const result = stepper.advance();
-    expect(result.status).toBe(CombatStepperStatus.PLAYER_SELECT_CARD);
-    expect(result.activeEntityId).toBe("hero");
-    expect(result.events.map((event) => event.type)).toEqual(["TURN_STARTED", "HAND_DRAWN"]);
-    expect(stepper.snapshot().entities.find((item) => item.id === "hero")?.hand).toHaveLength(5);
+const create=()=>new CombatStepper([entity("hero",true)],[entity("enemy",false,200_000)],{strike},{seed:7});
+describe("CombatStepper",()=>{
+  it("waits for explicit play, preserves duplicate slots and rejects bad gestures atomically",()=>{
+    const b=create(),control=create();
+    expect(b.advance().events.map(e=>e.type)).toEqual(["turn","draw","phase"]);
+    control.advance();
+    const start=b.toJSON();
+    const token=b.capture(2);
+    expect(b.currentActor).toBe("hero");
+    for(const bad of [
+      ()=>b.playCard(),()=>b.playCard(control.capture(2),"enemy"),()=>b.advance(),
+      ()=>b.playCard(token,"hero"),()=>b.playCard(b.capture(5),"enemy"),()=>b.playCard(token)
+    ]){
+      expect(bad().ok).toBe(false);
+      expect(b.toJSON()).toEqual(start);
+      expect(b.legal()).toEqual(control.legal());
+    }
+    for(let i=0;i<500;i++){
+      expect(b.selectCard(token).ok).toBe(true);
+      expect(b.previewTurnOrder(2)).toEqual(["enemy","hero"]);
+      expect(b.getLegalTargets(token)).toEqual(["enemy"]);
+      b.previewPlay(token,"enemy");
+      b.cancelSelection();
+    }
+    expect(b.toJSON()).toEqual(start);
+    const preview=b.previewPlay(token,"enemy");
+    const receipt=b.playCard(token,"enemy");
+    expect(receipt).toEqual(preview);
+    expect(receipt).toEqual(control.playCard(control.capture(2),"enemy"));
+    expect(b.toJSON()).toEqual(control.toJSON());
+    expect(b.snapshot().entities[0].hand_slots).toEqual([0,1,3,4]);
+    expect(b.snapshot().entities[0].discard_pile).toEqual([token.copy]);
+    expect(b.playCard(token,"enemy")).toMatchObject({reason:"stale"});
+    const end=b.capture();
+    b.endTurn(end);
+    const after=b.toJSON();
+    expect(b.endTurn(end).ok).toBe(false);
+    expect(b.toJSON()).toEqual(after);
   });
-
-  it("selects a card, targets an enemy, emits typed combat events, and discards the card", () => {
-    const stepper = new CombatStepper([entity("hero", true)], [entity("enemy", false)], { strike }, { seed: 7 });
-    stepper.advance();
-    expect(stepper.selectCard(0).status).toBe(CombatStepperStatus.PLAYER_SELECT_TARGET);
-    const result = stepper.selectTarget("enemy");
-    expect(result.status).toBe(CombatStepperStatus.PLAYER_SELECT_CARD);
-    expect(result.events.map((event) => event.type)).toContain("CARD_PLAYED");
-    expect(result.events.map((event) => event.type)).toContain("TARGET_DAMAGED");
-    expect(stepper.snapshot().entities.find((item) => item.id === "hero")?.discard_pile).toEqual(["strike"]);
+  it("resolves enemy payments with no player commands, and restores",()=>{
+    const b=create();
+    b.advance(); b.endTurn(b.capture()); b.advance();
+    const before=b.toJSON();
+    expect(b.selectCard(b.capture(0)).ok).toBe(false);
+    expect(b.toJSON()).toEqual(before);
+    expect(b.advance().events[0]).toMatchObject({type:"payment",paidRaw:1000,id:"enemy"});
+    const restored=CombatStepper.fromJSON(b.toJSON(),{strike});
+    expect(restored.toJSON()).toEqual(b.toJSON());
+    expect(restored.advance()).toEqual(b.advance());
   });
-
-  it("auto-resolves enemy turns and can serialize and restore", () => {
-    const hero = entity("hero", true);
-    const enemy = entity("enemy", false);
-    hero.ct = 0;
-    enemy.ct = 100_000;
-    const stepper = new CombatStepper([hero], [enemy], { strike }, { seed: 11 });
-    const enemyTurn = stepper.advance();
-    expect(enemyTurn.events.some((event) => event.type === "CARD_PLAYED")).toBe(true);
-    const restored = CombatStepper.fromJSON(stepper.toJSON(), { strike });
-    expect(restored.toJSON()).toEqual(stepper.toJSON());
+  it("pays exact cost, including zero, without negative energy or permanent gains",()=>{
+    for(const energy of [0,1999,2000,3000]) for(const cost of [0,2,4]) {
+      const hero=entity("hero",true);
+      hero.base_stats.Energy=energy;
+      const b=new CombatStepper([hero],[entity("enemy",false)],{strike:{...strike,energy_cost:cost}});
+      b.advance();
+      const before=b.toJSON();
+      const result=b.playCard(b.capture(0),"enemy");
+      expect(result.ok).toBe(energy>=cost*1000);
+      if(!result.ok) expect(b.toJSON()).toEqual(before);
+      else expect(b.snapshot().entities[0].current_energy).toBe(energy-cost*1000);
+    }
   });
 });

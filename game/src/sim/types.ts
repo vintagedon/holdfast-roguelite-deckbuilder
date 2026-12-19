@@ -62,6 +62,10 @@ export interface Modifier {
   target: Target;
   stacking: Stacking;
   tags: string[];
+  family?: string;
+  scope?: "combat" | "region" | "event" | "hazard" | "trait" | "world" | "outpost";
+  sequence?: number;
+  periodic?: boolean;
 }
 
 export interface UpgradeEntry {
@@ -106,6 +110,9 @@ export interface CombatEntity {
   name: string;
   base_stats: Record<Stat, number>;
   active_modifiers: Modifier[];
+  current_hp?: number;
+  hand_slots?: number[];
+  application?: number;
   ct: number;
   is_player: boolean;
   card_pool: string[];

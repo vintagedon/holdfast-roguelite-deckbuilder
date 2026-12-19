@@ -1,0 +1,160 @@
+"""Deterministic activation loop. An explicit decision advances one boundary."""
+
+from engine.actions import targets, play_card, start, expire
+from engine.turn_order import (
+    Stat,
+    get_current_stat,
+    maximum_hp,
+    initialize_deck,
+    draw_cards,
+    discard_hand,
+    tick_until_next_turn,
+    HAND_SIZE,
+)
+from agents.enemy_ai_v2 import pick_enemy_action_v2
+
+COMBAT_TURN_CAP = 200
+
+
+def actor_record(e):
+    return [
+        e.id,
+        get_current_stat(e, Stat.HP),
+        maximum_hp(e),
+        e.current_energy,
+        e.ct,
+        e.hand_slots[:],
+        e.hand[:],
+        e.draw_pile[:],
+        e.discard_pile[:],
+        [m.model_dump() for m in e.active_modifiers],
+        e.application,
+    ]
+
+
+class Battle:
+    def __init__(self, party, enemies, cards, rng, enemy_cards=None):
+        self.entities = party + enemies
+        self.cards = cards
+        self.enemy_cards = cards if enemy_cards is None else enemy_cards
+        self.rng = rng
+        self.active = None
+        self.cutoff = self.turn = self.revision = self.invalid = 0
+        self.outcome = None
+        for e in self.entities:
+            e.ct = e.current_energy = 0
+            e.hand_slots = []
+            initialize_deck(
+                e,
+                (cards if e.is_player else self.enemy_cards) if e.is_alive else {},
+                rng,
+                True,
+            )
+
+    def card(self, copy):
+        return (self.cards if self.active.is_player else self.enemy_cards)[
+            copy.rsplit("#", 1)[0]
+        ]
+
+    def legal(self):
+        if self.outcome:
+            return []
+        e = self.active
+        if not e:
+            return [dict(kind="advance")]
+        return [
+            dict(kind="play", slot=slot, copy=copy, target=t.id if t else None)
+            for slot, copy in zip(e.hand_slots, e.hand)
+            for t in targets(self.card(copy), e, self.entities)
+        ] + [dict(kind="end")]
+
+    def recommend(self, strategy=None):
+        legal = self.legal()
+        if len(legal) <= 1:
+            return legal[0]
+        e = self.active
+        plays = legal[:-1]
+        cards = [self.card(c) for c in e.hand if any(p["copy"] == c for p in plays)]
+        allies = [a for a in self.entities if a.is_alive and a.is_player == e.is_player]
+        foes = [a for a in self.entities if a.is_alive and a.is_player != e.is_player]
+        if not foes:
+            return plays[0]
+        if not e.is_player:
+            proposal = pick_enemy_action_v2(
+                e, cards, foes, [a for a in allies if a is not e], self.turn
+            )
+        elif strategy:
+            proposal = strategy.select_card(e, cards, allies, foes)
+        else:
+            proposal = (
+                min(cards, key=lambda c: c.energy_cost),
+                [min(foes, key=lambda a: get_current_stat(a, Stat.HP))],
+            )
+        if not proposal:
+            return legal[-1]
+        card, preferences = proposal
+        choices = [p for p in plays if self.card(p["copy"]) is card]
+        if not choices:
+            self.invalid += 1
+            return legal[-1]
+        for preferred in [*preferences, e]:
+            for p in choices:
+                if p["target"] == preferred.id:
+                    return p
+        return choices[0]
+
+    def check(self, events):
+        if not any(e.is_player and e.is_alive for e in self.entities):
+            self.outcome = "defeat"
+        elif not any(not e.is_player and e.is_alive for e in self.entities):
+            self.outcome = "victory"
+        elif not self.active and self.turn >= COMBAT_TURN_CAP:
+            self.outcome = "timeout"
+        if self.outcome and self.active:
+            self.finish(events)
+        if self.outcome:
+            events.append(dict(type="outcome", value=self.outcome))
+
+    def finish(self, events):
+        e = self.active
+        events.append(dict(type="discard", id=e.id, copies=e.hand[:]))
+        discard_hand(e)
+        e.hand_slots = []
+        expire(e, self.cutoff, events)
+        self.active = None
+
+    def commit(self, cmd):
+        if cmd not in self.legal():
+            raise ValueError("illegal command")
+        events = []
+        e = self.active
+        if cmd["kind"] == "advance":
+            e = tick_until_next_turn(self.entities)
+            self.turn += 1
+            events.append(dict(type="turn", id=e.id))
+            self.cutoff = start(e, events)
+            if e.is_alive:
+                self.active = e
+                draw_cards(e, HAND_SIZE, self.rng)
+                e.hand_slots = list(range(len(e.hand)))
+                events.append(dict(type="draw", id=e.id, copies=e.hand[:]))
+        elif cmd["kind"] == "play":
+            idx = e.hand_slots.index(cmd["slot"])
+            picks = [a for a in self.entities if a.id == cmd["target"]]
+            events += play_card(self.card(cmd["copy"]), e, picks, self.entities)
+            e.discard_pile.append(e.hand.pop(idx))
+            e.hand_slots.pop(idx)
+            events.append(dict(type="discard", id=e.id, copies=[cmd["copy"]]))
+            if not e.is_alive:
+                self.finish(events)
+        else:
+            self.finish(events)
+        self.check(events)
+        self.revision += 1
+        events.append(
+            dict(
+                type="phase",
+                value=self.outcome or (self.active.id if self.active else "ready"),
+            )
+        )
+        return events

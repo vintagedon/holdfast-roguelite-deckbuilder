@@ -17,27 +17,27 @@
     "drain_life_01"
   ],
   "drafted_character_ids": [
-    "nyxis_drifter"
+    "draft-1-2"
   ],
   "region_difficulties": {
-    "blazing_barrens": 6,
-    "crimson_crossing": 5,
-    "ominous_hollow": 1,
-    "ruined_rift": 3,
-    "scorched_canyons": 4,
-    "withered_depths": 2
+    "region-1": 1,
+    "region-2": 2,
+    "region-3": 3,
+    "region-4": 4,
+    "region-5": 5,
+    "region-6": 6
   },
   "region_order": [
-    "ominous_hollow",
-    "withered_depths"
+    "region-1",
+    "region-2"
   ],
   "regions_cleared": 1,
   "seed": 42,
   "starting_roster_ids": [
-    "thorn_shade",
-    "vyn_channeler"
+    "starter-1",
+    "starter-3"
   ],
-  "total_turns": 212,
+  "total_turns": 180,
   "upgrade_branches_chosen": {
     "arcane_strike_01": "1B",
     "deep_focus_01": "1B"

@@ -23,7 +23,7 @@ def make_mod(stat, operation, value, duration=0, target=Target.ENEMY_SINGLE, sta
 def make_card(id, cost, damage, target=Target.ENEMY_SINGLE, duration=0):
     return Card(
         id=id, name=id, energy_cost=cost,
-        effects=[make_mod(Stat.HP, Operation.FLAT_SUB, damage, duration=duration, target=target)],
+        effects=[make_mod(Stat.HP, Operation.FLAT_SUB, damage * STAT_SCALE, duration=duration, target=target)],
     )
 
 
@@ -33,10 +33,10 @@ def make_entity(id, hp=50000, speed=100000, power=0, defense=0, energy=3000,
         id=id, name=id,
         base_stats={
             Stat.HP: hp * STAT_SCALE,
-            Stat.Speed: speed,
+            Stat.Speed: speed * STAT_SCALE,
             Stat.Power: power * STAT_SCALE,
             Stat.Defense: defense * STAT_SCALE,
-            Stat.Energy: energy,
+            Stat.Energy: energy * STAT_SCALE,
         },
         is_player=is_player,
         card_pool=card_pool or [],
@@ -114,7 +114,7 @@ class TestCombatTelemetryPopulated:
 
     def test_damage_taken_populated(self):
         """Use STAT_SCALE-level damage so display-scale conversion yields > 0."""
-        card = make_card("big_hit", cost=1, damage=STAT_SCALE * 20)  # 20 display units of damage
+        card = make_card("big_hit", cost=1, damage=20)  # 20 display units of damage
         player = make_entity("p", hp=100, speed=300, power=0, defense=0, energy=5, is_player=True, card_pool=["big_hit"])
         enemy = make_entity("e", hp=5, speed=50, power=0, defense=0, energy=1, is_player=False, card_pool=[])
         result = resolve_combat([player], [enemy], cards_by_id={"big_hit": card})

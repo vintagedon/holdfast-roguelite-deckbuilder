@@ -21,6 +21,9 @@ class CombatEntity:
     name: str
     base_stats: dict[Stat, int]
     active_modifiers: list[Modifier] = field(default_factory=list)
+    current_hp: int | None = None
+    application: int = 0
+    hand_slots: list[int] = field(default_factory=list)
     ct: int = 0
     is_player: bool = True
     card_pool: list[str] = field(default_factory=list)
@@ -33,7 +36,39 @@ class CombatEntity:
     discard_pile: list[str] = field(default_factory=list)
 
 
+def cost_raw(card: Card) -> int:
+    return card.energy_cost * STAT_SCALE
+
+
+def maximum_hp(entity: CombatEntity) -> int:
+    return max(
+        STAT_SCALE,
+        calculate_stat(entity.base_stats[Stat.HP], entity.active_modifiers, Stat.HP),
+    )
+
+
+def change_hp(entity: CombatEntity, amount: int) -> int:
+    before = get_current_stat(entity, Stat.HP)
+    entity.current_hp = (
+        min(maximum_hp(entity), max(0, before + amount)) if entity.is_alive else 0
+    )
+    entity.is_alive = entity.current_hp > 0
+    return entity.current_hp - before
+
+
+def replace_modifiers(entity: CombatEntity, modifiers: list[Modifier]):
+    old = maximum_hp(entity)
+    hp = get_current_stat(entity, Stat.HP)
+    entity.active_modifiers = modifiers
+    new = maximum_hp(entity)
+    entity.current_hp = min(new, max(1, hp * new // old)) if hp else 0
+
+
 def get_current_stat(entity: CombatEntity, stat: Stat) -> int:
+    if stat == Stat.HP:
+        if not entity.is_alive:
+            return 0
+        return maximum_hp(entity) if entity.current_hp is None else entity.current_hp
     return calculate_stat(entity.base_stats[stat], entity.active_modifiers, stat)
 
 
@@ -77,59 +112,20 @@ def tick_until_next_turn(entities: list[CombatEntity]) -> CombatEntity:
         ready = living
 
     # Sort: highest overflow first, then highest speed, then list order
-    ready.sort(key=lambda e: (-e.ct, -get_current_stat(e, Stat.Speed), entities.index(e)))
+    ready.sort(
+        key=lambda e: (-e.ct, -get_current_stat(e, Stat.Speed), entities.index(e))
+    )
 
     actor = ready[0]
     actor.ct -= CT_THRESHOLD
     return actor
 
 
-def process_turn_start(entity: CombatEntity, encounter_turn: int = 0) -> list[str]:
-    """
-    Called when entity's turn begins:
-    1. Tick down durations on active_modifiers (duration > 0)
-    2. Remove expired modifiers (duration == 0 after decrement)
-    3. Check for death from effective HP <= 0
-    4. Refresh Energy to calculated base
-    Returns list of log messages.
-    """
-    logs = []
-
-    # 1. Decrement durations for modifiers with duration > 0
-    new_mods = []
-    for m in entity.active_modifiers:
-        if m.duration > 0:
-            new_mod = m.model_copy(update={"duration": m.duration - 1})
-            new_mods.append(new_mod)
-        else:
-            new_mods.append(m)
-    entity.active_modifiers = new_mods
-
-    # 2. Remove expired modifiers (duration == 0 after decrement; duration=-1 permanent stays)
-    expired = [m for m in entity.active_modifiers if m.duration == 0]
-    entity.active_modifiers = [m for m in entity.active_modifiers if m.duration != 0]
-    if expired:
-        logs.append(f"{entity.name}: {len(expired)} modifier(s) expired")
-
-    # 3. Check death from DoT (effective HP <= 0)
-    if entity.is_alive and get_current_stat(entity, Stat.HP) <= 0:
-        entity.is_alive = False
-        logs.append(f"{entity.name} has died")
-
-    # 4. Refresh Energy
-    entity.current_energy = get_current_stat(entity, Stat.Energy)
-
-    return logs
-
-
-# ---------------------------------------------------------------------------
-# Deck system
-# ---------------------------------------------------------------------------
-
 def initialize_deck(
     entity: CombatEntity,
     cards_by_id: dict,
     rng: _random_module.Random,
+    copies_by_slot=False,
 ) -> None:
     """Build draw pile from card_pool respecting deck_copies. Shuffle with seeded RNG."""
     if not cards_by_id:
@@ -142,14 +138,17 @@ def initialize_deck(
         card = cards_by_id.get(card_id)
         if card:
             copies = getattr(card, "deck_copies", 1)
-            deck.extend([card_id] * copies)
+            for _ in range(copies):
+                deck.append(f"{card_id}#{len(deck)}" if copies_by_slot else card_id)
     rng.shuffle(deck)
     entity.draw_pile = deck
     entity.hand = []
     entity.discard_pile = []
 
 
-def draw_cards(entity: CombatEntity, count: int, rng: _random_module.Random) -> list[str]:
+def draw_cards(
+    entity: CombatEntity, count: int, rng: _random_module.Random
+) -> list[str]:
     """Draw `count` cards into hand. Reshuffles discard into draw pile when exhausted."""
     drawn = []
     for _ in range(count):

@@ -224,10 +224,11 @@ export class CampaignStepper {
         enemyRegistry: this.enemyRegistry,
         cardsById: this.localCards
       });
+      region.id = `region-${difficulty}`;
       this.state.region_states.push({ region, conquered: false, research_level: 0, assigned_difficulty: difficulty });
     }
 
-    const candidates = Array.from({ length: 5 }, () => generateCharacter(this.rng, this.gameData.generation_bounds, this.gameData.flavor))
+    const candidates = Array.from({ length: 5 }, () => generateCharacter(this.rng, this.gameData.generation_bounds, this.gameData.flavor)).map((c, i) => ({...c, id: `starter-${i}`}))
       .sort((a, b) => Object.values(b.base_stats).reduce((sum, value) => sum + value, 0) - Object.values(a.base_stats).reduce((sum, value) => sum + value, 0));
     this.state.roster.push(...candidates.slice(0, 2));
     const unrevealed = this.state.region_states.filter((region) => region.research_level === 0);

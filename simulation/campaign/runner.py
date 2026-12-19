@@ -199,12 +199,15 @@ def run_campaign(seed: int, game_data: GameData, strategy=None) -> CampaignResul
     # Generate 6 regions at difficulties 1-6
     for diff in range(1, 7):
         region = generate_region(rng, diff, all_card_ids, game_data.flavor, region_adjectives, enemy_registry, cards_by_id=local_cards)
+        region.id = f"region-{diff}"
         rs = RegionState(region=region, assigned_difficulty=diff)
         state.region_states.append(rs)
         region_difficulties[region.id] = diff
 
     # Start with 2 characters — generate 5 candidates, pick the best 2 by total stats
     candidates = [generate_character(rng, game_data.generation_bounds, game_data.flavor) for _ in range(5)]
+    for slot, candidate in enumerate(candidates):
+        candidate.id = f"starter-{slot}"
     candidates.sort(key=lambda c: sum(c.base_stats.values()), reverse=True)
     for starter in candidates[:2]:
         state.roster.append(starter)
@@ -425,6 +428,8 @@ def run_campaign(seed: int, game_data: GameData, strategy=None) -> CampaignResul
             generate_character(rng, game_data.generation_bounds, game_data.flavor)
             for _ in range(3)
         ]
+        for slot, candidate in enumerate(draft_candidates):
+            candidate.id = f"draft-{state.turn_number}-{slot}"
         if strategy:
             drafted = strategy.select_drafted_character(draft_candidates, state)
         else:

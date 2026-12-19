@@ -161,6 +161,8 @@ def _generate_combat(
     enemy_cards: list[str] = []
 
     def _add(e: EnemyModel) -> None:
+        if enemy_registry is not None:
+            e = e.model_copy(update={"id": f"enemy-{len(enemy_registry)}:{e.id}"})
         enemy_ids.append(e.id)
         enemy_cards.extend(e.card_pool)
         if enemy_registry is not None:
