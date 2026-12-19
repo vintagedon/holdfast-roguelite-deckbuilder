@@ -195,3 +195,100 @@ def test_support_pass_cancellation_and_reactive():
     step(b)
     step(b)
     assert not b.forced and b.recommend()["target"] == "c"
+
+
+from engine.hazard import forecast
+from engine.battle import Environment
+from engine.encounters import carry
+
+
+def puzzle(party, duration=2):
+    return Battle(
+        party,
+        [],
+        cards,
+        random.Random(4),
+        environment=Environment([], duration),
+        profile="tempo",
+        key="4/region-3/0",
+        difficulty=3,
+    )
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("pass", [0, 0]),
+        ("split", [1000, 1000]),
+        ("stack", [5000, 0]),
+        ("card", [12000, 1000]),
+    ],
+)
+def test_worked_puzzle(line, expected):
+    b = puzzle(
+        [
+            actor("a", pool=["phalanx_01"] if line == "card" else ["arcane_strike_01"]),
+            actor("b"),
+        ]
+    )
+    assert [r["loss"] for r in forecast(b)] == [15000, 15000]
+    step(b)
+    if line == "card":
+        b.commit(b.legal()[0])
+        assert not any(p["kind"] == "brace" for p in b.legal())
+        b.commit(dict(kind="end"))
+    elif line == "pass":
+        b.commit(dict(kind="end"))
+    else:
+        b.commit(dict(kind="brace", target="a"))
+    step(b)
+    if line == "pass":
+        b.commit(dict(kind="end"))
+    else:
+        b.commit(dict(kind="brace", target="a" if line == "stack" else "b"))
+    assert [r["after"] for r in forecast(b)] == expected
+    assert b.legal() == [dict(kind="impact")]
+    step(b)
+    assert b.outcome == ("defeat" if not any(expected) else "victory")
+    with pytest.raises(ValueError):
+        b.commit(dict(kind="impact"))
+    if b.outcome == "victory":
+        fight = Battle(
+            carry(b.entities), [actor("foe", False)], cards, random.Random(3)
+        )
+        assert [e.current_hp for e in fight.entities[:-1]] == expected
+        assert not any(e.active_modifiers for e in fight.entities)
+
+
+def test_no_retarget_on_tick_and_complete_mitigation():
+    a = actor("only", defense=40, pool=["arcane_strike_01"])
+    b = puzzle([a], 3)
+    step(b)
+    assert b.recommend() == dict(kind="end")
+    assert forecast(b)[0]["loss"] == 0
+    step(b)
+    step(b)
+    assert b.outcome == "victory"
+    for n in (1, 2):
+        b = puzzle([actor(str(i)) for i in range(n)], 3)
+        e = next(a for a in b.entities if a.id == b.hazard["target"])
+        grant(
+            e,
+            e.active_modifiers,
+            Modifier(
+                stat=Stat.HP,
+                operation=Operation.FLAT_SUB,
+                value=12000,
+                duration=-1,
+                target=Target.SELF,
+            ),
+            "region",
+            "lava",
+            0,
+            "environment",
+        )
+        while not b.outcome:
+            step(b)
+        assert b.outcome == ("defeat" if n == 1 else "victory")
+        assert not e.is_alive and not e.hand
+        assert all(a.current_hp == 12000 for a in b.entities if a.is_alive)

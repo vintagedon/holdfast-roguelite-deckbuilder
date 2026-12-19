@@ -230,7 +230,7 @@ export class CampaignStepper {
       case P.ENCOUNTER_ACTIVE: {
         if (this.combat?.outcome || this.s.eventDone) return [{ kind: "complete" }];
         if(this.combat) {
-          const commands:Command[]=this.playerTurn?this.combat.legal():[{kind:"advance"}];
+          const commands:Command[]=this.playerTurn||!this.combat.currentActor?this.combat.legal():[{kind:"advance"}];
           if(!this.combat.selection) for(const id of this.combat.revealable())commands.push({kind:"reveal",id});
           return commands;
         }
@@ -324,6 +324,8 @@ export class CampaignStepper {
         s.revision++;
         return receipt;
       }
+      case "impact":
+      case "brace":
       case "advance":
       case "play":
       case "end": {
@@ -331,8 +333,9 @@ export class CampaignStepper {
           return reject("selection");
         const actual = cmd.kind === "advance" ? b!.recommend()! : cmd;
         const receipt =
-          cmd.kind === "advance"
+          cmd.kind === "advance" || cmd.kind==="impact"
             ? b!.resolveAdvance()
+            : cmd.kind==="brace"?b!.brace(ticket.battle!,cmd.target)
             : cmd.kind === "end"
               ? b!.endTurn(ticket.battle!)
               : b!.playCard(ticket.battle!, cmd.target);

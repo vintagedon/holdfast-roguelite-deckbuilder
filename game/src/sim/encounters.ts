@@ -98,6 +98,7 @@ export function runBattle(battle: CombatStepper, options: BattleOptions = {}): C
         .some(
           (c) =>
             c.kind === scripted.kind &&
+            (c.kind!=="brace" || scripted.kind==="brace" && c.target===scripted.target) &&
             (c.kind !== "play" ||
               (scripted.kind === "play" &&
                 c.copy === scripted.copy &&
@@ -110,7 +111,7 @@ export function runBattle(battle: CombatStepper, options: BattleOptions = {}): C
     const result = heroes.has(battle.currentActor ?? "")
       ? cmd.kind === "play"
         ? battle.playCard(battle.capture(cmd.slot), cmd.target)
-        : battle.endTurn(battle.capture())
+        : cmd.kind==="brace"?battle.brace(battle.capture(),cmd.target):battle.endTurn(battle.capture())
       : battle.resolveAdvance();
     if (!result.ok) throw new Error(result.reason);
     options.observe?.(battle, cmd, result.events);

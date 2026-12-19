@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Union
@@ -10,6 +11,7 @@ from typing import Union
 from campaign.loader import GameData
 from campaign.state import CampaignState, RegionState
 from engine.actions import scoped
+from engine.hazard import forecast
 from engine.tempo import configure, enabled, offset
 from engine.battle import actor_record
 from engine.encounters import (
@@ -289,6 +291,7 @@ def run_campaign(
             turn=b.turn,
             revision=b.revision,
             invalid=b.invalid,
+            **(dict(hazard=deepcopy(b.hazard), wounds=forecast(b)) if b.hazard else {}),
             **(
                 dict(
                     plans={k: v.copy() for k, v in b.plans.items()},

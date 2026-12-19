@@ -26,9 +26,11 @@ export function phaseToScreen(phase: CampaignStepperPhase): ScreenName {
 export function describeAction(s: CampaignStepper, c?: Command) {
   if (!c) return "Finished";
   switch (c.kind) {
+    case "brace":return "Brace · "+c.target;
+    case "impact":return "Confirm impact";
     case "reveal": return "Reveal "+c.id;
     case "advance":
-      return "Advance time";
+      return s.getCombatStepper()?.snapshot().hazard?"Prepare next hero":"Advance time";
     case "end":
       return "End turn";
     case "play":

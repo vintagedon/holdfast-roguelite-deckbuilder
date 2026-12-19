@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from agents.enemy_ai_v2 import pick_enemy_action_v2
+from engine import hazard
 from engine.tempo import enabled
 from engine.plans import reserve, deal, reason, project, detached
 from engine.actions import expire, grant, hp_event, play_card, start, targets
@@ -104,6 +105,11 @@ class Battle:
                 True,
             )
 
+        self.hazard = (
+            hazard.setup(key, difficulty, environment, self.entities)
+            if environment and enabled(profile, "tempo")
+            else None
+        )
         self.plans = {}
         self.forced = None
         self.check([])
@@ -134,12 +140,26 @@ class Battle:
             return []
         e = self.active
         if not e:
-            return [dict(kind="advance")]
-        return [
-            dict(kind="play", slot=slot, copy=copy, target=t.id if t else None)
-            for slot, copy in zip(e.hand_slots, e.hand)
-            for t in targets(self.card(copy), e, self.entities)
-        ] + [dict(kind="end")]
+            return [
+                dict(
+                    kind="impact"
+                    if self.hazard and not self.hazard["queue"]
+                    else "advance"
+                )
+            ]
+        return (
+            [
+                dict(kind="play", slot=slot, copy=copy, target=t.id if t else None)
+                for slot, copy in zip(e.hand_slots, e.hand)
+                for t in targets(self.card(copy), e, self.entities)
+            ]
+            + (
+                [dict(kind="brace", target=t.id) for t in self.entities if t.is_alive]
+                if self.hazard and not self.hazard["played"]
+                else []
+            )
+            + [dict(kind="end")]
+        )
 
     def recommend(self, strategy=None):
         if self.forced:
@@ -150,6 +170,8 @@ class Battle:
         if len(legal) == 1:
             return legal[0]
         e = self.active
+        if self.hazard:
+            return max(hazard.options(self, legal), key=lambda o: o["score"])["cmd"]
         plays = legal[:-1]
         cards = [self.card(c) for c in e.hand if any(p["copy"] == c for p in plays)]
         allies = [a for a in self.entities if a.is_alive and a.is_player == e.is_player]
@@ -220,8 +242,19 @@ class Battle:
         events = []
         e = self.active
         self.forced = None
-        if cmd["kind"] == "advance":
-            e = tick_until_next_turn(self.entities, self.environment)
+        if cmd["kind"] == "impact":
+            hazard.impact(self, events)
+        elif cmd["kind"] == "brace":
+            target = next(a for a in self.entities if a.id == cmd["target"])
+            hazard.brace(e, target, events)
+            self.finish(events)
+        elif cmd["kind"] == "advance":
+            if self.hazard:
+                id = self.hazard["queue"].pop(0)
+                e = next(a for a in self.entities if a.id == id)
+                self.hazard["played"] = False
+            else:
+                e = tick_until_next_turn(self.entities, self.environment)
             self.turn += 1
             events.append(dict(type="turn", id=e.id))
             if self.environment is e:
@@ -251,6 +284,8 @@ class Battle:
                 e.hand_slots = list(range(len(e.hand)))
                 events.append(dict(type="draw", id=e.id, copies=e.hand[:]))
         elif cmd["kind"] == "play":
+            if self.hazard:
+                self.hazard["played"] = True
             idx = e.hand_slots.index(cmd["slot"])
             picks = [a for a in self.entities if a.id == cmd["target"]]
             events += play_card(self.card(cmd["copy"]), e, picks, self.entities)
@@ -261,6 +296,12 @@ class Battle:
                 self.finish(events)
         else:
             self.finish(events)
+        if self.hazard:
+            self.hazard["queue"] = [
+                a.id
+                for a in self.entities
+                if a.is_alive and a.id in self.hazard["queue"]
+            ]
         self.check(events)
         if self.plans:
             living = {a.id for a in self.entities if a.is_alive}

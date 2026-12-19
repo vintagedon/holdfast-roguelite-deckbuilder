@@ -95,7 +95,7 @@ def measure(args):
             )
         current = battles[-1]
         step = dict(actor=b.active.id if b.active else None, cmd=cmd)
-        if not b.active:
+        if not b.active and not getattr(b, "hazard", None):
             queue = [(e.ct, stat(e, Stat.Speed)) for e in b.entities if e.is_alive]
             if b.environment:
                 queue.append((b.environment.ct, CT_THRESHOLD))
@@ -110,6 +110,16 @@ def measure(args):
 
             events = observe(b, cmd, current, commit, step)
         else:
+            if getattr(b, "hazard", None):
+                from engine.hazard import options, forecast
+
+                if not b.active and cmd["kind"] == "advance":
+                    step["ticks"] = 0
+                if b.active:
+                    step["options"] = list(options(b, b.legal()))
+                step["forecast"] = forecast(b)
+                current["pattern"] = b.hazard["pattern"]
+                current["target"] = b.hazard["target"]
             events = commit(b, cmd)
         if b.active and cmd["kind"] == "advance" and hasattr(b, "profile"):
             from engine.tempo import refresh
@@ -219,6 +229,45 @@ def summarize(row, b):
         from tempo_threats import count_plans
 
         count_plans(row, b)
+    if "pattern" in b:
+        steps = b["steps"]
+        entry = steps[0]["forecast"]
+        decisions = [s for s in steps if s.get("options")]
+        wounds = sum(
+            e.get("damageRaw", 0)
+            for s in steps
+            for e in s["events"]
+            if e["type"] == "pulse"
+        )
+        unprotected = sum(min(r["hp"], r["loss"]) for r in entry)
+        row.update(
+            pattern=b["pattern"],
+            target=b["target"],
+            unprotected=unprotected,
+            impact=wounds,
+            prevented_raw=unprotected - wounds,
+            opportunities=sum("ticks" in s and "energy" in s for s in steps),
+            braces=sum(s["cmd"]["kind"] == "brace" for s in steps),
+            passes=sum(s["cmd"]["kind"] == "end" for s in steps),
+            decisions=len(decisions),
+            identical=sum(
+                len({tuple(r["after"] for r in o["rows"]) for o in s["options"]}) == 1
+                for s in decisions
+            ),
+            no_save=sum(
+                not any(o["score"][0] for o in s["options"]) for s in decisions
+            ),
+            best_residual=sum(
+                min(
+                    sum(min(r["hp"], r["loss"]) for r in o["rows"])
+                    for o in s["options"]
+                )
+                for s in decisions[-1:]
+            ),
+            deaths=sum(e["type"] == "death" for s in steps for e in s["events"]),
+            net=sum(a["effective"]["HP"] for a in b["actors"])
+            - sum(json.loads(row["exit"]).values()),
+        )
     actors = b["actors"]
     steps = b["steps"]
     ids = [a["id"] for a in actors]

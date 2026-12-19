@@ -46,6 +46,7 @@ export function battleRecord(b: CombatStepper, events: StepEvent[]) {
     turn: b.turn,
     revision: b.revision,
     invalid: b.invalidProposals,
+    ...(s.hazard && {hazard:s.hazard,wounds:b.wounds()}),
     ...(s.plans && {plans:s.plans,forced:s.forced,public:b.forecasts()}),
   };
 }

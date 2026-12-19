@@ -54,7 +54,13 @@ function controls(ctx: ScreenContext, rows: HTMLElement[]) {
   } else if (b) {
     const { actor, environment } = b.snapshot();
     const entities=s.party;
-    if (environment)
+    const h=b.snapshot().hazard;
+    if(h){
+      rows.push(readoutLine(h.pattern+" · "+units(h.hit)+" HP against "+(h.target??"all living heroes")+" · assuming later passes"));
+      for(const r of b.wounds())rows.push(readoutLine(r.id+" · Defense "+units(r.defense)+" · "+units(r.loss)+" damage → "+units(r.after)+" HP"+(r.after?"":" · falls")));
+      if(!b.selection)for(const c of picks)if(c.kind==="brace")
+        rows.push(choice(ctx,"Brace "+c.target+" · +4 Defense · ends preparation",c));
+    } else if (environment)
       rows.push(
         readoutLine("Pulses left " + environment.remaining + " · " + environment.terms.map(term).join(", ")),
       );
@@ -119,6 +125,7 @@ function controls(ctx: ScreenContext, rows: HTMLElement[]) {
                     ? [e.id + " " + e.term.stat]
                     : [],
               );
+            if(h)preview.push("After hit · "+b.wounds(p).map(r=>r.id+" "+units(r.after)).join(" · "));
             const el = choice(ctx, "Confirm · " + (p.target ?? "automatic") + " " + preview.join(", "), p);
             el.dataset.target = p.target ?? "automatic";
             rows.push(el);
@@ -131,7 +138,8 @@ function controls(ctx: ScreenContext, rows: HTMLElement[]) {
         );
       }
       rows.push(choice(ctx, "End turn", { kind: "end" }));
-    } else rows.push(readoutLine(active ? "Enemy acting" : "Next · " + (b.previewTurnOrder(1)[0] ?? "")));
+    } else if(h)rows.push(readoutLine(h.queue.length?"Next · "+h.queue[0]:"Final forecast · confirm once"));
+    else rows.push(readoutLine(active ? "Enemy acting" : "Next · " + (b.previewTurnOrder(1)[0] ?? "")));
   }
 }
 export const encounterScreen: ScreenDefinition = {

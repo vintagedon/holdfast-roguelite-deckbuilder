@@ -67,3 +67,31 @@ it("reserves exact hands after discards regardless of unrelated RNG",()=>{
   }
   expect(c.snapshot().entities[1].hand).toEqual(expected);
 });
+
+it.each([
+  ["pass",[0,0]], ["split",[1000,1000]], ["stack",[5000,0]], ["card",[12000,1000]]
+] as const)("confirms the worked hazard once · %s",(line,expected)=>{
+  const heroes=["a","b"].map(id=>actor(id,true,line==="card"?"phalanx_01":"arcane_strike_01"));
+  heroes.forEach(a=>a.base_stats.HP=12000);
+  let b=new CombatStepper(heroes,[],data.cards_by_id,{profile:"tempo",difficulty:3,
+    environment:{terms:[],id:"environment",ct:0,remaining:2}});
+  const restore=()=>{b=CombatStepper.fromJSON(JSON.parse(JSON.stringify(b)),data.cards_by_id);};
+  expect(b.wounds().map(r=>r.loss)).toEqual([15000,15000]);
+  for(const a of heroes){
+    restore();b.advance();restore();
+    if(line==="card"&&a.id==="a"){
+      expect(b.playCard(b.capture(0),"a").ok).toBe(true);
+      restore();
+      expect(b.brace(b.capture(),"a").ok).toBe(false);
+      b.endTurn(b.capture());
+    }else if(line==="pass")b.endTurn(b.capture());
+    else expect(b.brace(b.capture(),line==="stack"?"a":a.id).ok).toBe(true);
+  }
+  restore();
+  expect(b.wounds().map(r=>r.after)).toEqual(expected);
+  expect(b.legal()).toEqual([{kind:"impact"}]);
+  b.advance();restore();
+  expect(b.snapshot().entities.map(e=>e.current_hp)).toEqual(expected);
+  expect(b.advance().ok).toBe(false);
+  expect(b.outcome).toBe(line==="pass"?"defeat":"victory");
+});

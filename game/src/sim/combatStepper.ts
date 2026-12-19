@@ -1,6 +1,7 @@
 import { hpEvent, grant, expire, playCard, scoped, start, targets, type StepEvent } from "./actions";
 import {deal, reserve, project as forecast, reason, type Plan} from "./plans";
 import { enabled, type Profile } from "./tempo";
+import * as puzzle from "./hazard";
 import {publicEvents} from "./public";
 import { propose } from "./policy";
 import { SeededRng, type RngState } from "./rng";
@@ -27,7 +28,7 @@ import {
 
 export type { StepEvent };
 export type Play = { kind: "play"; slot: number; copy: string; target: string | null };
-export type Decision = Play | { kind: "advance" } | { kind: "end" };
+export type Decision = {kind:"brace"; target:string}|{kind:"impact"}|Play | { kind: "advance" } | { kind: "end" };
 export type Token = Readonly<{
   encounter: string;
   revision: number;
@@ -61,6 +62,7 @@ export interface CombatStepperState {
   selected: Token | null;
   rng: RngState;
   invalid: number;
+  hazard?:ReturnType<typeof puzzle.setup>;
   plans?:Record<string,Plan>; forced?:Play|null;
   profile?: Profile; key?: string;
   environment: Environment | null;
@@ -113,6 +115,8 @@ export class CombatStepper {
       e.hand_slots = [];
       initializeDeck(e, e.is_alive ? (e.is_player ? cards : this.enemyCards) : {}, this.rng, true);
     }
+    if(this.s.environment && enabled(this.s.profile??"control","tempo"))
+      this.s.hazard=puzzle.setup(this.s.key!,opts.difficulty??1,this.s.environment,entities);
     this.check([]);
     if(enabled(this.s.profile??"control","plans")) {
       this.s.forced=null;
@@ -207,7 +211,7 @@ export class CombatStepper {
   legal(): Decision[] {
     const e = this.actor;
     if (this.outcome) return [];
-    if (!e) return [{ kind: "advance" }];
+    if (!e) return [{ kind: this.s.hazard && !this.s.hazard.queue.length?"impact":"advance" }];
     const plays: Play[] = e.hand.flatMap((copy, i) =>
       targets(this.card(copy), e, this.s.entities).map((t) => ({
         kind: "play" as const,
@@ -216,7 +220,20 @@ export class CombatStepper {
         target: t?.id ?? null,
       })),
     );
-    return [...plays, { kind: "end" }];
+    const legal:Decision[]=[...plays];
+    if(this.s.hazard&&!this.s.hazard.played) for(const a of this.s.entities)
+      if(a.is_alive)legal.push({kind:"brace",target:a.id});
+    return [...legal,{kind:"end"}];
+  }
+  wounds(cmd?:Decision) {
+    if(!this.s.hazard)return [];
+    return puzzle.forecast(this.s,this.cards,cmd);
+  }
+  brace(token:Token,target:string):Receipt {
+    const why=this.validate(token);
+    if(why)return reject(why);
+    if(this.selection || !this.legal().some(c=>c.kind==="brace"&&c.target===target))return reject("target");
+    return this.commit({kind:"brace",target});
   }
   getLegalTargets(token?: Token): (string | null)[] {
     if (this.validate(token, true)) return [];
@@ -267,6 +284,7 @@ export class CombatStepper {
   /** Project CT assuming passes. No RNG calls, draws, or card information. */
   previewTurnOrder(count: number): string[] {
     if (!Number.isSafeInteger(count) || count < 1 || this.outcome) return [];
+    if(this.s.hazard)return this.s.hazard.queue.slice(0,count);
     const clone = CombatStepper.fromJSON(this.toJSON(), this.cards, this.enemyCards);
     const result: string[] = [];
     if (clone.actor) clone.commit({ kind: "end" }, true);
@@ -282,6 +300,7 @@ export class CombatStepper {
     if(this.s.forced)return {...this.s.forced};
     const legal = this.legal();
     if (legal.length <= 1) return legal[0];
+    if(this.s.hazard)return puzzle.best(this.s,this.cards,legal);
     const e = this.actor!;
     const plays = legal.filter((p): p is Play => p.kind === "play");
     const cards = e.hand.filter((c) => plays.some((p) => p.copy === c)).map((c) => this.card(c));
@@ -349,8 +368,14 @@ export class CombatStepper {
     const prior=this.actor;
     if(s.plans) s.forced=null;
     s.selected = null;
-    if (cmd.kind === "advance") {
-      const e = tickUntilNextTurn(s.entities, s.environment);
+    if(cmd.kind==="impact")puzzle.impact(s,this.cards,events);
+    else if(cmd.kind==="brace"){
+      puzzle.brace(this.actor!,s.entities.find(e=>e.id===cmd.target)!,events);
+      this.finish(events);
+    } else if (cmd.kind === "advance") {
+      const next=s.hazard?.queue.shift();
+      if(s.hazard)s.hazard.played=false;
+      const e = next?s.entities.find(a=>a.id===next)!:tickUntilNextTurn(s.entities, s.environment);
       s.turn++;
       events.push({ type: "turn", id: e.id });
       if ("remaining" in e) this.pulse(e, events);
@@ -371,6 +396,7 @@ export class CombatStepper {
       }
     } else if (cmd.kind === "play") {
       const e = this.actor!;
+      if(s.hazard)s.hazard.played=true;
       const idx = e.hand_slots!.indexOf(cmd.slot);
       const picks = s.entities.filter((a) => a.id === cmd.target);
       events.push(...playCard(this.card(cmd.copy), e, picks, s.entities));
@@ -379,6 +405,7 @@ export class CombatStepper {
       events.push({ type: "discard", id: e.id, copies: [cmd.copy] });
       if (!e.is_alive) this.finish(events);
     } else this.finish(events);
+    if(s.hazard)s.hazard.queue=s.entities.filter(a=>a.is_alive&&s.hazard!.queue.includes(a.id)).map(a=>a.id);
     this.check(events);
     if(!project && s.plans){
       const alive=new Set(s.entities.filter(a=>a.is_alive).map(a=>a.id));
