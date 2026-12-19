@@ -309,6 +309,45 @@ def run_campaign(
         starters=starting_roster_ids,
         cards=all_card_ids,
         world=[w.id for w in remaining_world_deck],
+        **(
+            dict(
+                board=dict(
+                    profile=profile,
+                    roster=[
+                        [c.id, c.base_stats.copy(), c.innate_passive.model_dump()]
+                        for c in state.roster
+                    ],
+                    enemies=[
+                        [
+                            e.id,
+                            e.base_stats,
+                            e.card_pool,
+                            e.ai_heuristic_tag,
+                            e.is_elite,
+                        ]
+                        for e in enemy_registry.values()
+                    ],
+                    regions=[
+                        [
+                            r.research_level,
+                            [m.model_dump() for m in r.region.modifier_stack],
+                            r.region.meta_reward.model_dump(),
+                            [
+                                [
+                                    e.type,
+                                    getattr(e, "hazard_duration", None),
+                                    getattr(e, "enemies", None),
+                                ]
+                                for e in r.region.encounters
+                            ],
+                        ]
+                        for r in state.region_states
+                    ],
+                )
+            )
+            if enabled(profile, "plans")
+            else {}
+        ),
     )
     while not state.game_over and state.turn_number < limit:
         while True:

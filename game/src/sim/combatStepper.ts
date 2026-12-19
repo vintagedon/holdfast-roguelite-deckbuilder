@@ -1,8 +1,8 @@
 import { hpEvent, grant, expire, playCard, scoped, start, targets, type StepEvent } from "./actions";
-import {deal, reserve, project as forecast, reason, type Plan} from "./plans";
+import { deal, reserve, project as forecast, reason, type Plan } from "./plans";
 import { enabled, type Profile } from "./tempo";
 import * as puzzle from "./hazard";
-import {publicEvents} from "./public";
+import { publicEvents } from "./public";
 import { propose } from "./policy";
 import { SeededRng, type RngState } from "./rng";
 import type { PlayerStrategy } from "./strategies";
@@ -28,7 +28,7 @@ import {
 
 export type { StepEvent };
 export type Play = { kind: "play"; slot: number; copy: string; target: string | null };
-export type Decision = {kind:"brace"; target:string}|{kind:"impact"}|Play | { kind: "advance" } | { kind: "end" };
+export type Decision = { kind: "brace"; target: string } | { kind: "impact" } | Play | { kind: "advance" } | { kind: "end" };
 export type Token = Readonly<{
   encounter: string;
   revision: number;
@@ -62,8 +62,8 @@ export interface CombatStepperState {
   selected: Token | null;
   rng: RngState;
   invalid: number;
-  hazard?:ReturnType<typeof puzzle.setup>;
-  plans?:Record<string,Plan>; forced?:Play|null;
+  hazard?: ReturnType<typeof puzzle.setup>;
+  plans?: Record<string, Plan>; forced?: Play | null;
   profile?: Profile; key?: string;
   environment: Environment | null;
 }
@@ -105,7 +105,7 @@ export class CombatStepper {
       cutoff: 0,
       selected: null,
       invalid: 0,
-      ...(opts.profile && opts.profile!=="control" && {profile:opts.profile,key:opts.key??""}),
+      ...(opts.profile && opts.profile !== "control" && { profile: opts.profile, key: opts.key ?? "" }),
       environment: structuredClone(opts.environment ?? null),
     };
     if (opts.region_modifiers) scoped(entities, opts.region_modifiers, "region", "terrain");
@@ -115,14 +115,14 @@ export class CombatStepper {
       e.hand_slots = [];
       initializeDeck(e, e.is_alive ? (e.is_player ? cards : this.enemyCards) : {}, this.rng, true);
     }
-    if(this.s.environment && enabled(this.s.profile??"control","tempo"))
-      this.s.hazard=puzzle.setup(this.s.key!,opts.difficulty??1,this.s.environment,entities);
+    if (this.s.environment && enabled(this.s.profile ?? "control", "tempo"))
+      this.s.hazard = puzzle.setup(this.s.key!, opts.difficulty ?? 1, this.s.environment, entities);
     this.check([]);
-    if(enabled(this.s.profile??"control","plans")) {
-      this.s.forced=null;
-      this.s.plans={};
-      for(const e of entities) if(!e.is_player && e.is_alive && !this.outcome)
-        this.s.plans[e.id]=reserve(this.s,e,this.enemyCards);
+    if (enabled(this.s.profile ?? "control", "plans")) {
+      this.s.forced = null;
+      this.s.plans = {};
+      for (const e of entities) if (!e.is_player && e.is_alive && !this.outcome)
+        this.s.plans[e.id] = reserve(this.s, e, this.enemyCards);
     }
   }
 
@@ -155,18 +155,18 @@ export class CombatStepper {
   }
 
   forecasts() {
-    return Object.keys(this.s.plans??{}).map(id=>forecast(this.s,id,this.enemyCards));
+    return Object.keys(this.s.plans ?? {}).map(id => forecast(this.s, id, this.enemyCards));
   }
-  revealable(){
-    const plans=this.s.plans??{};
-    return Object.values(plans).some(p=>p.shown)?[]:Object.keys(plans);
+  revealable() {
+    const plans = this.s.plans ?? {};
+    return Object.values(plans).some(p => p.shown) ? [] : Object.keys(plans);
   }
-  reveal(id:string,token:Token):Receipt {
-    if(!this.issued.has(token)||token.revision!==this.revision)return reject("stale");
-    if(!this.revealable().includes(id)||this.selection)return reject("phase");
-    this.s.plans![id].shown=true;
+  reveal(id: string, token: Token): Receipt {
+    if (!this.issued.has(token) || token.revision !== this.revision) return reject("stale");
+    if (!this.revealable().includes(id) || this.selection) return reject("phase");
+    this.s.plans![id].shown = true;
     this.s.revision++;
-    return {ok:true,events:[]};
+    return { ok: true, events: [] };
   }
   snapshot() {
     return structuredClone(this.s);
@@ -211,7 +211,7 @@ export class CombatStepper {
   legal(): Decision[] {
     const e = this.actor;
     if (this.outcome) return [];
-    if (!e) return [{ kind: this.s.hazard && !this.s.hazard.queue.length?"impact":"advance" }];
+    if (!e) return [{ kind: this.s.hazard && !this.s.hazard.queue.length ? "impact" : "advance" }];
     const plays: Play[] = e.hand.flatMap((copy, i) =>
       targets(this.card(copy), e, this.s.entities).map((t) => ({
         kind: "play" as const,
@@ -220,20 +220,20 @@ export class CombatStepper {
         target: t?.id ?? null,
       })),
     );
-    const legal:Decision[]=[...plays];
-    if(this.s.hazard&&!this.s.hazard.played) for(const a of this.s.entities)
-      if(a.is_alive)legal.push({kind:"brace",target:a.id});
-    return [...legal,{kind:"end"}];
+    const legal: Decision[] = [...plays];
+    if (this.s.hazard && !this.s.hazard.played) for (const a of this.s.entities)
+      if (a.is_alive) legal.push({ kind: "brace", target: a.id });
+    return [...legal, { kind: "end" }];
   }
-  wounds(cmd?:Decision) {
-    if(!this.s.hazard)return [];
-    return puzzle.forecast(this.s,this.cards,cmd);
+  wounds(cmd?: Decision) {
+    if (!this.s.hazard) return [];
+    return puzzle.forecast(this.s, this.cards, cmd);
   }
-  brace(token:Token,target:string):Receipt {
-    const why=this.validate(token);
-    if(why)return reject(why);
-    if(this.selection || !this.legal().some(c=>c.kind==="brace"&&c.target===target))return reject("target");
-    return this.commit({kind:"brace",target});
+  brace(token: Token, target: string): Receipt {
+    const why = this.validate(token);
+    if (why) return reject(why);
+    if (this.selection || !this.legal().some(c => c.kind === "brace" && c.target === target)) return reject("target");
+    return this.commit({ kind: "brace", target });
   }
   getLegalTargets(token?: Token): (string | null)[] {
     if (this.validate(token, true)) return [];
@@ -269,10 +269,10 @@ export class CombatStepper {
     return reason ? reject(reason) : this.commit({ kind: "end" });
   }
   advance(): Receipt {
-    const result=this.resolveAdvance();
-    if(!result.ok || !result.events.some(e=>(e.type==="draw"||e.type==="discard") &&
-      this.s.entities.some(a=>!a.is_player&&a.id===e.id))) return result;
-    return {ok:true,events:publicEvents(result.events)};
+    const result = this.resolveAdvance();
+    if (!result.ok || !result.events.some(e => (e.type === "draw" || e.type === "discard") &&
+      this.s.entities.some(a => !a.is_player && a.id === e.id))) return result;
+    return { ok: true, events: publicEvents(result.events) };
   }
   /** Privileged receipt for the campaign and batch replay. */
   resolveAdvance(): Receipt {
@@ -284,7 +284,7 @@ export class CombatStepper {
   /** Project CT assuming passes. No RNG calls, draws, or card information. */
   previewTurnOrder(count: number): string[] {
     if (!Number.isSafeInteger(count) || count < 1 || this.outcome) return [];
-    if(this.s.hazard)return this.s.hazard.queue.slice(0,count);
+    if (this.s.hazard) return this.s.hazard.queue.slice(0, count);
     const clone = CombatStepper.fromJSON(this.toJSON(), this.cards, this.enemyCards);
     const result: string[] = [];
     if (clone.actor) clone.commit({ kind: "end" }, true);
@@ -297,18 +297,19 @@ export class CombatStepper {
   }
 
   recommend(strategy?: PlayerStrategy): Decision | undefined {
-    if(this.s.forced)return {...this.s.forced};
+    if (this.s.forced) return { ...this.s.forced };
     const legal = this.legal();
     if (legal.length <= 1) return legal[0];
-    if(this.s.hazard)return puzzle.best(this.s,this.cards,legal);
+    if (this.s.hazard) return puzzle.best(this.s, this.cards, legal);
     const e = this.actor!;
     const plays = legal.filter((p): p is Play => p.kind === "play");
     const cards = e.hand.filter((c) => plays.some((p) => p.copy === c)).map((c) => this.card(c));
     const allies = this.s.entities.filter((a) => a.is_alive && a.is_player === e.is_player);
     const foes = this.s.entities.filter((a) => a.is_alive && a.is_player !== e.is_player);
     if (!foes.length) return plays[0];
-    const visible=foes.map(a=>({...a,card_pool:[],hand:[],hand_slots:[],draw_pile:[],discard_pile:[]}));
-    const proposal = propose(e, cards, allies, visible, this.turn, strategy);
+    const visible = foes.map(a => ({ ...a, card_pool: [], hand: [], hand_slots: [], draw_pile: [], discard_pile: [] }));
+    const team = allies.map(a => ({ ...a, draw_pile: [], discard_pile: [] }));
+    const proposal = propose(team.find(a => a.id === e.id)!, cards, team, visible, this.turn, strategy);
     if (!proposal) return { kind: "end" };
     const choices = plays.filter((p) => this.card(p.copy) === proposal[0]);
     if (!choices.length) {
@@ -365,38 +366,38 @@ export class CombatStepper {
   private commit(cmd: Decision, project = false): Receipt {
     const s = this.s;
     const events: StepEvent[] = [];
-    const prior=this.actor;
-    if(s.plans) s.forced=null;
+    const prior = this.actor;
+    if (s.plans) s.forced = null;
     s.selected = null;
-    if(cmd.kind==="impact")puzzle.impact(s,this.cards,events);
-    else if(cmd.kind==="brace"){
-      puzzle.brace(this.actor!,s.entities.find(e=>e.id===cmd.target)!,events);
+    if (cmd.kind === "impact") puzzle.impact(s, this.cards, events);
+    else if (cmd.kind === "brace") {
+      puzzle.brace(this.actor!, s.entities.find(e => e.id === cmd.target)!, events);
       this.finish(events);
     } else if (cmd.kind === "advance") {
-      const next=s.hazard?.queue.shift();
-      if(s.hazard)s.hazard.played=false;
-      const e = next?s.entities.find(a=>a.id===next)!:tickUntilNextTurn(s.entities, s.environment);
+      const next = s.hazard?.queue.shift();
+      if (s.hazard) s.hazard.played = false;
+      const e = next ? s.entities.find(a => a.id === next)! : tickUntilNextTurn(s.entities, s.environment);
       s.turn++;
       events.push({ type: "turn", id: e.id });
       if ("remaining" in e) this.pulse(e, events);
-      else s.cutoff = start(e, events,s.profile);
+      else s.cutoff = start(e, events, s.profile);
       if ("is_alive" in e && e.is_alive) {
         s.actor = e.id;
-        const plan=s.plans?.[e.id];
-        if(!project && plan) {
+        const plan = s.plans?.[e.id];
+        if (!project && plan) {
           delete s.plans![e.id];
-          deal(e,plan);
-          let why=plan.broken??reason(e,plan.play,s.entities,this.enemyCards);
-          if(!why&&!plan.play&&this.legal().length>1) why="new options";
-          s.forced=why?null:plan.play;
-          events.push({type:"intent",id:e.id,value:why??(s.forced?"committed":"pass")});
+          deal(e, plan);
+          let why = plan.broken ?? reason(e, plan.play, s.entities, this.enemyCards);
+          if (!why && !plan.play && this.legal().length > 1) why = "new options";
+          s.forced = why ? null : plan.play;
+          events.push({ type: "intent", id: e.id, value: why ?? (s.forced ? "committed" : "pass") });
         } else if (!project) drawCards(e, HAND_SIZE, this.rng);
         e.hand_slots = e.hand.map((_, i) => i);
         events.push({ type: "draw", id: e.id, copies: [...e.hand] });
       }
     } else if (cmd.kind === "play") {
       const e = this.actor!;
-      if(s.hazard)s.hazard.played=true;
+      if (s.hazard) s.hazard.played = true;
       const idx = e.hand_slots!.indexOf(cmd.slot);
       const picks = s.entities.filter((a) => a.id === cmd.target);
       events.push(...playCard(this.card(cmd.copy), e, picks, s.entities));
@@ -405,21 +406,21 @@ export class CombatStepper {
       events.push({ type: "discard", id: e.id, copies: [cmd.copy] });
       if (!e.is_alive) this.finish(events);
     } else this.finish(events);
-    if(s.hazard)s.hazard.queue=s.entities.filter(a=>a.is_alive&&s.hazard!.queue.includes(a.id)).map(a=>a.id);
+    if (s.hazard) s.hazard.queue = s.entities.filter(a => a.is_alive && s.hazard!.queue.includes(a.id)).map(a => a.id);
     this.check(events);
-    if(!project && s.plans){
-      const alive=new Set(s.entities.filter(a=>a.is_alive).map(a=>a.id));
-      for(const [id,p] of Object.entries(s.plans)){
-        if(!alive.has(id)||s.outcome){
-          events.push({type:"intent",id,value:alive.has(id)?"battle ended":"caster"});
+    if (!project && s.plans) {
+      const alive = new Set(s.entities.filter(a => a.is_alive).map(a => a.id));
+      for (const [id, p] of Object.entries(s.plans)) {
+        if (!alive.has(id) || s.outcome) {
+          events.push({ type: "intent", id, value: alive.has(id) ? "battle ended" : "caster" });
           delete s.plans[id];
-        } else if(!p.broken&&p.play?.target&&!alive.has(p.play.target)){
-          p.broken="target";
-          events.push({type:"intent",id,value:"target"});
+        } else if (!p.broken && p.play?.target && !alive.has(p.play.target)) {
+          p.broken = "target";
+          events.push({ type: "intent", id, value: "target" });
         }
       }
-      if(!s.outcome && prior && !prior.is_player && prior.is_alive && !this.actor)
-        s.plans[prior.id]=reserve(s,prior,this.enemyCards);
+      if (!s.outcome && prior && !prior.is_player && prior.is_alive && !this.actor)
+        s.plans[prior.id] = reserve(s, prior, this.enemyCards);
     }
     s.revision++;
     events.push({ type: "phase", value: s.outcome ?? s.actor ?? "ready" });

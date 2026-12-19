@@ -169,12 +169,18 @@ export function initialize(
     .slice(0, 2);
   rng.choice(state.region_states).research_level = 1;
 }
-export function initialRecord(state: CampaignState, data: GameData) {
+export function initialRecord(state: CampaignState, data: GameData,profile:Profile="control",registry?:Map<string,Enemy>) {
   return {
     regions: state.region_states.map((r) => [r.region.id, r.region.name]),
     starters: state.roster.map((c) => c.id),
     cards: pool(data),
     world: data.world_deck.map((w) => w.id),
+    ...(enabled(profile,"plans")&&{board:{profile,
+      roster:state.roster.map(c=>[c.id,c.base_stats,c.innate_passive]),
+      enemies:[...registry!.values()].map(e=>[e.id,e.base_stats,e.card_pool,e.ai_heuristic_tag,e.is_elite]),
+      regions:state.region_states.map(r=>[r.research_level,r.region.modifier_stack,r.region.meta_reward,
+        r.region.encounters.map(e=>[e.type,e.type==="hazard"?e.hazard_duration:null,e.type==="combat"?e.enemies:null])])
+    }}),
   };
 }
 export function deploy(state: CampaignState, region: RegionState, ids: string[], data: GameData, energy:Record<string,number>={}) {
@@ -282,7 +288,7 @@ export function runCampaign(
   initialize(state, data, rng, registry,profile);
   const energy:Record<string,number>={};
   if(enabled(profile,"energy")) for(const c of state.roster) energy[c.id]=offset(c.base_stats.Energy);
-  const initial = initialRecord(state, data);
+  const initial = initialRecord(state, data,profile,registry);
   record({ kind: "begin", seed }, initial);
   while (!state.game_over && state.turn_number < (options.limit ?? 6) && !state.victory) {
     for (let rs = strategy.selectResearch(state, data); rs; rs = strategy.selectResearch(state, data)) {

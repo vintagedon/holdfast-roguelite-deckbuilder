@@ -12,7 +12,8 @@
  */
 
 import type { Command, Ticket, CampaignStepper } from "../sim/campaignStepper";
-import { saveCampaign } from "../systems/saveLoad";
+import { ActiveTime, type Activity } from "../systems/activeTime";
+import { saveKey, saveCampaign } from "../systems/saveLoad";
 import { createShell, createButton } from "./gameui";
 import { describeAction, phaseToScreen, receiptPanel } from "./flow";
 import { SCREENS, type ScreenName } from "./screens";
@@ -20,8 +21,26 @@ import { SCREENS, type ScreenName } from "./screens";
 let mount: HTMLElement | null = null;
 let renderNonce = 0;
 
-export function initRouter(root: HTMLElement): void {
+let clock: ActiveTime | undefined;
+const timeKey = (s: CampaignStepper) => saveKey(s.profile) + "_time";
+export function initRouter(root: HTMLElement, stepper?: CampaignStepper, resume = false): void {
   mount = root;
+  if (import.meta.env.DEV && stepper) {
+    const saved = resume && localStorage.getItem(timeKey(stepper));
+    clock = new ActiveTime(() => performance.now(), saved ? JSON.parse(saved) : undefined);
+    if (!saved) clock.label(location.search.includes("replay=1") ? "replay" : manual() ? "unassisted" : "assisted");
+    clock.hide(document.hidden);
+    document.addEventListener("visibilitychange", () => clock?.hide(document.hidden));
+  }
+}
+
+export const manual = () => import.meta.env.DEV && new URLSearchParams(location.search).get("manual") === "1";
+function activity(name: ScreenName, s: CampaignStepper): Activity | null {
+  if (name === "game-over" || name === "main-menu") return null;
+  if (name !== "encounter") return "planning";
+  const e = s.encounter!;
+  if (e.type !== "combat") return e.type;
+  return e.narrative_position === "settlement" ? "settlement" : s.state.turn_number === 5 ? "final" : "stronghold";
 }
 
 const PHASE_LABEL: Record<ScreenName, string> = {
@@ -114,12 +133,48 @@ export function showScreen(name: ScreenName, stepper: CampaignStepper): void {
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   panel.prepend(status);
+  if (import.meta.env.DEV && name === "main-menu") {
+    for (const [profile, label] of [["control", "07a control"], ["tempo", "Tempo"], ["tough", "Tempo + elite HP"]]) {
+      const btn = createButton({
+        label, variant: "ghost", onClick: () => {
+          const url = new URL(location.href);
+          url.searchParams.delete("resume");
+          url.searchParams.set("profile", profile);
+          location.assign(url);
+        }
+      });
+      panel.append(btn.el);
+    }
+  }
   if (import.meta.env.DEV && name !== "main-menu") {
+    if (manual() && name !== "party-select" && stepper.legal().filter(c => c.kind !== "reveal").length > 1)
+      panel.querySelector("[data-advance]")?.remove();
+    if (clock) {
+      clock.enter(activity(name, stepper));
+      const timer = document.createElement("details"), summary = document.createElement("summary");
+      const update = () => {
+        const session = clock!.read();
+        const ms = Object.values(session.totals).reduce((n, x) => n + x, 0);
+        summary.textContent = session.mode + " · " + Math.round(ms / 1000) + " active seconds" + (session.paused ? " · paused" : "");
+        timing.textContent = JSON.stringify(session, null, 2);
+      };
+      const timing = document.createElement("pre");
+      timer.append(summary, timing);
+      timer.ontoggle = update;
+      const pause = createButton({
+        label: clock.read().paused ? "Resume" : "Pause", variant: "ghost", onClick: () => {
+          clock!.pause(); refresh();
+        }
+      });
+      update(); panel.append(timer);
+      if (name !== "game-over") panel.append(pause.el);
+    }
     const save = createButton({
       label: "Save and reload (DEV)",
       variant: "ghost",
       onClick: () => {
         saveCampaign(stepper);
+        if (clock) localStorage.setItem(timeKey(stepper), JSON.stringify(clock.read()));
         const url = new URL(location.href);
         url.searchParams.set("resume", "1");
         location.assign(url);
@@ -139,6 +194,7 @@ export function showScreen(name: ScreenName, stepper: CampaignStepper): void {
   shell.main.setAttribute("data-screen", name);
   shell.main.setAttribute("data-render", String(++renderNonce));
   mount.appendChild(shell.el);
+
 }
 
 /**

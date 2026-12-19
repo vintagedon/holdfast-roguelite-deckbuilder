@@ -194,7 +194,12 @@ class Battle:
                     [],
                 )
                 visible.append(a)
-            proposal = strategy.select_card(e, cards, allies, visible)
+            team = [detached(a) for a in allies]
+            for a in team:
+                a.draw_pile, a.discard_pile = [], []
+            proposal = strategy.select_card(
+                next(a for a in team if a.id == e.id), cards, team, visible
+            )
         else:
             proposal = (
                 min(cards, key=lambda c: c.energy_cost),

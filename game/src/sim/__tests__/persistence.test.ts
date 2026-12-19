@@ -183,3 +183,51 @@ it.each(["card", "stats", "collision"])("refuses future enemy %s before replacin
   expect(()=>CampaignStepper.fromJSON({...value,checksum:fingerprint(value)},data)).toThrow();
   expect(localStorage.getItem("holdfast_save_v2")).toEqual(good);
 });
+
+it("binds v3 to its profile and reconstructs reservations, visibility and fresh tickets",()=>{
+  const v2=new CampaignStepper(1,data);
+  saveCampaign(v2);
+  const control=localStorage.getItem("holdfast_save_v2");
+  let s=new CampaignStepper(1,data,"tempo");
+  for(let i=0;i<5;i++)step(s);
+  const hidden=s.toJSON();
+  const reveal=s.legal().find(c=>c.kind==="reveal")!;
+  const old=s.capture();
+  const suggestion=s.recommend();
+  expect(s.submit(reveal,old).ok).toBe(true);
+  expect(s.submit(reveal,old).ok).toBe(false);
+  saveCampaign(s);
+  s=loadCampaign(data,"tempo")!;
+  expect(s.recommend()).toEqual(suggestion);
+  expect(s.getCombatStepper()!.forecasts().filter(p=>p.card)).toHaveLength(1);
+  expect(s.submit(reveal,old).ok).toBe(false);
+  expect(JSON.stringify(s.receipt)).not.toMatch(/copies|refill|draw_pile|#[0-9]/);
+  expect(localStorage.getItem("holdfast_save_v2")).toBe(control);
+  const good=localStorage.getItem("holdfast_experiment_v3_tempo")!;
+  localStorage.setItem("holdfast_experiment_v3_tough",good);
+  expect(()=>loadCampaign(data,"tough")).toThrow(/profile/);
+  expect(localStorage.getItem("holdfast_experiment_v3_tough")).toBe(good);
+  const a=CampaignStepper.fromJSON(hidden,data);
+  for(let i=0;i<20;i++){
+    step(s);step(a);
+    expect(s.receipt).toEqual(a.receipt);
+    expect(s.party).toEqual(a.party);
+    expect(s.recommend()).toEqual(a.recommend());
+  }
+  for(const mutate of [
+    (v:typeof hidden)=>v.combat!.entities[0].ct++,
+    (v:typeof hidden)=>v.combat!.entities[0].current_energy++,
+    (v:typeof hidden)=>v.combat!.entities[0].draw_pile.reverse(),
+    (v:typeof hidden)=>v.rng.mt[5]++,
+    (v:typeof hidden)=>v.combat!.entities[0].active_modifiers[0].duration++,
+    (v:typeof hidden)=>v.experiment!.version++,
+    (v:typeof hidden)=>Object.values(v.combat!.plans!)[0].shown=true,
+    (v:typeof hidden)=>Object.values(v.combat!.plans!)[0].refill=["bad#1"],
+    (v:typeof hidden)=>Object.values(v.combat!.plans!)[0].play!.copy="bad#1",
+  ]){
+    const v=structuredClone(hidden);
+    mutate(v);
+    const {checksum,...content}=v;
+    expect(()=>CampaignStepper.fromJSON({...content,checksum:fingerprint(content)},data)).toThrow();
+  }
+});

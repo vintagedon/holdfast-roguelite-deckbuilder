@@ -387,7 +387,7 @@ def walk(page: Page, captured: set[str], errors: list[str], base_url: str) -> No
                 assert current_nonce(page) != before
             check_screen()
             visited.add(current_screen(page))
-            shown = json.loads(page.locator("[data-screen] details pre").text_content())
+            shown = json.loads(page.locator("[data-screen] details pre").first.text_content())
             wanted = {
                 k: r[k]
                 for k in (
@@ -433,6 +433,88 @@ def walk(page: Page, captured: set[str], errors: list[str], base_url: str) -> No
             f"    {name} seed {route['seed']} · {len(trace)} receipts · stale rejected · {trace[-1]['outcome']} · upgraded play {upgraded}",
             flush=True,
         )
+
+
+def tempo_walk(page: Page, base_url: str) -> None:
+    """Use visible controls only. Click once per real decision including passes."""
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    def shot(name):
+        page.screenshot(path=str(BASELINE_DIR / ("tempo-"+name+".png")),full_page=True)
+
+    def go(seed,profile="tempo"):
+        page.goto(f"{base_url}?seed={seed}&profile={profile}&replay=1",wait_until="networkidle")
+        page.locator("[data-advance]").click()
+
+    def primary():
+        page.locator("[data-advance]").evaluate("b=>{if(b.disabled) throw Error('disabled'); b.click()}")
+        details=page.locator("details pre").first.text_content()
+        assert '"copies"' not in details and '"copy"' not in details and '"refill"' not in details
+
+    def reload():
+        with page.expect_navigation(wait_until="networkidle"):
+            button("Save and reload (DEV)").click()
+        page.wait_for_selector("[data-screen]")
+        assert "replay" in page.locator("[data-screen]").inner_text()
+
+    go(12345)
+    primary();primary()
+    assert "assuming later passes" in page.locator("[data-screen]").inner_text()
+    shot("hazard");reload()
+    primary()
+    assert "Brace" in page.locator("[data-advance]").inner_text()
+    primary();reload()
+    primary();primary()
+    assert "Confirm impact" in page.locator("[data-advance]").inner_text()
+    shot("impact");reload();primary()
+    assert "Continue" in page.locator("[data-advance]").inner_text()
+    go(1)
+    upgraded=False
+    for i in range(1,300):
+        primary()
+        if i==5:
+            text=page.locator("[data-screen]").inner_text()
+            assert "attack" in text and "support" in text
+            shot("hidden")
+            reveal=button("Reveal · enemy-1:vanguard_shore_1565")
+            reveal.click()
+            assert not reveal.count()
+            shot("reveal")
+            reload()
+            assert not reveal.count()
+            page.locator('[data-slot="1"]').click()
+            reload()
+            button("Cancel").click()
+        if i==35:
+            assert current_screen(page)=="campaign-map"
+            reload();shot("crossing")
+        if i==49:
+            receipt=json.loads(page.locator("details pre").first.text_content())
+            upgraded=any(e.get("tier")==2 for e in receipt["events"])
+            assert upgraded
+            shot("upgrade")
+        if current_screen(page)=="game-over":break
+    assert upgraded and page.locator("[data-screen] .gui-panel__title").first.text_content()=="Victory", (i,page.locator("[data-screen]").inner_text()[:300])
+    shot("victory")
+    print("    tempo earned victory, saved crossing, tier two, reveal, hazard and selection restored",i)
+    go(88)
+    button("Assault region-6").click()
+    for box in page.locator("[data-screen] input").all():
+        box.set_checked(box.get_attribute("value")=="starter-1")
+    primary()
+    page.get_by_role("button", name="Pay 3 · starter-1").click()
+    for _ in range(100):
+        if current_screen(page)=="game-over":break
+        if button("End turn").count():button("End turn").click()
+        else:primary()
+    assert page.locator("[data-screen] .gui-panel__title").first.text_content()=="Defeat"
+    shot("defeat")
+    print("    tempo solo passes through genuine defeat")
+    go(1,"tough")
+    for _ in range(5):primary()
+    assert "Reveal" in page.locator("[data-screen]").inner_text()
+    shot("tough")
 
 
 def capture_card_gallery(
@@ -966,6 +1048,7 @@ def main() -> int:
 
             captured: set[str] = set()
             walk(page, captured, errors, base_url)
+            tempo_walk(page,base_url)
             capture_card_gallery(context, base_url, origin, captured, errors, off_origin)
 
             browser.close()

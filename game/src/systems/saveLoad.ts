@@ -1,19 +1,24 @@
 import type { GameData } from "../sim/types";
 import { CampaignStepper } from "../sim/campaignStepper";
 
+import type { Profile } from "../sim/tempo";
 const SAVE_KEY = "holdfast_save_v2";
+export const saveKey = (profile: Profile) => profile === "control" ? SAVE_KEY : "holdfast_experiment_v3_" + profile;
 
 export function saveCampaign(stepper: CampaignStepper): void {
-  localStorage.setItem(SAVE_KEY, JSON.stringify(stepper.toJSON()));
+  localStorage.setItem(saveKey(stepper.profile), JSON.stringify(stepper.toJSON()));
 }
 
-export function loadCampaign(gameData: GameData): CampaignStepper | null {
-  const raw = localStorage.getItem(SAVE_KEY);
+export function loadCampaign(gameData: GameData, profile: Profile = "control"): CampaignStepper | null {
+  const raw = localStorage.getItem(saveKey(profile));
   if (raw === null) {
-    if (localStorage.getItem("holdfast_save") !== null) throw new Error("Unsupported legacy save. Original preserved.");
+    if (profile === "control" && localStorage.getItem("holdfast_save") !== null) throw new Error("Unsupported legacy save. Original preserved.");
     return null;
   }
-  return CampaignStepper.fromJSON(JSON.parse(raw), gameData);
+  const save = JSON.parse(raw);
+  if ((save?.experiment?.profile ?? "control") !== profile)
+    throw new Error("Incompatible campaign profile. Original preserved.");
+  return CampaignStepper.fromJSON(save, gameData);
 }
 
 export function clearSave(): void {

@@ -25,14 +25,15 @@ async function main(): Promise<void> {
       : DEFAULT_SEED;
 
   const gameData = await loadGameData();
-  const resume = import.meta.env.DEV && params.get("resume") === "1" ? loadCampaign(gameData) : null;
+
   const selected = import.meta.env.DEV ? params.get("profile") : null;
   const profile = selected==="tempo"||selected==="tough"||selected==="plans"?selected:"control";
+  const resume = import.meta.env.DEV && params.get("resume") === "1" ? loadCampaign(gameData,profile) : null;
   const stepper = resume ?? new CampaignStepper(seed, gameData,profile);
 
   const root = document.getElementById("game-root");
   if (!root) throw new Error("#game-root mount node missing");
-  initRouter(root);
+  initRouter(root,stepper,!!resume);
   showScreen(resume ? phaseToScreen(stepper.phase) : "main-menu", stepper);
 
   if (import.meta.env.DEV) Object.assign(window, { __holdfast: { showCardGallery } });

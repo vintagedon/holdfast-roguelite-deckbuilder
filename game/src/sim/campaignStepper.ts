@@ -33,7 +33,7 @@ import {
   type GameData,
 } from "./types";
 import { publicEvents, publicFrame } from "./public";
-import {enabled, offset, refresh, config, type Profile} from "./tempo";
+import { enabled, offset, refresh, config, type Profile } from "./tempo";
 import { fingerprint, validate } from "./snapshot";
 
 export enum CampaignStepperPhase {
@@ -51,7 +51,7 @@ export enum CampaignStepperPhase {
 const P = CampaignStepperPhase;
 const restoring = Symbol();
 export type Command =
-  | {kind:"reveal"; id:string}
+  | { kind: "reveal"; id: string }
   | Decision
   | { kind: "region" | "research"; region: string }
   | { kind: "party"; ids: string[] }
@@ -63,7 +63,7 @@ export type Command =
   | { kind: "route" };
 export type Ticket = Readonly<{ revision: number; origin: string; battle: Token | null }>;
 interface Progress {
-  experiment?: {profile:Profile; version:number; energy:Record<string,number>};
+  experiment?: { profile: Profile; version: number; energy: Record<string, number>; inputs: Command[] };
   phase: CampaignStepperPhase;
   state: CampaignState;
   revision: number;
@@ -102,7 +102,7 @@ export class CampaignStepper {
   constructor(
     readonly seed: number,
     readonly gameData: GameData,
-    profile:Profile="control", mode?: typeof restoring,
+    profile: Profile = "control", mode?: typeof restoring,
   ) {
     if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error("Invalid seed");
     this.content = fingerprint(gameData);
@@ -127,19 +127,19 @@ export class CampaignStepper {
       offers: [],
     };
     if (mode !== restoring) {
-      initialize(state, gameData, this.rng, this.registry,profile);
-      if(profile!=="control"){
-        this.s.experiment={profile,version:config.version,energy:{}};
-        if(enabled(profile,"energy")) for(const hero of state.roster)
-          this.s.experiment.energy[hero.id]=offset(hero.base_stats.Energy);
+      initialize(state, gameData, this.rng, this.registry, profile);
+      if (profile !== "control") {
+        this.s.experiment = { profile, version: config.version, energy: {}, inputs: [] };
+        if (enabled(profile, "energy")) for (const hero of state.roster)
+          this.s.experiment.energy[hero.id] = offset(hero.base_stats.Energy);
       }
-      this.last = frame(state, this.rng, { kind: "begin", seed }, initialRecord(state, gameData));
+      this.last = frame(state, this.rng, { kind: "begin", seed }, initialRecord(state, gameData, profile, this.registry));
     }
   }
-  get profile() {return this.s.experiment?.profile??"control";}
-  deploymentEnergy(id:string) {
-    const [hero]=deploy(this.s.state,this.region,[id],this.gameData,this.s.experiment?.energy);
-    return refresh(hero,this.profile);
+  get profile() { return this.s.experiment?.profile ?? "control"; }
+  deploymentEnergy(id: string) {
+    const [hero] = deploy(this.s.state, this.region, [id], this.gameData, this.s.experiment?.energy);
+    return refresh(hero, this.profile);
   }
   get state() {
     return structuredClone(this.s.state);
@@ -157,10 +157,10 @@ export class CampaignStepper {
     return [...this.s.selectedPartyIds];
   }
   get party() {
-    const actors=this.combat?.snapshot().entities ?? structuredClone(this.s.party);
-    for(const a of actors) {
-      a.draw_pile=[];a.discard_pile=[];
-      if(!a.is_player){a.hand=[];a.hand_slots=[];a.card_pool=[];}
+    const actors = this.combat?.snapshot().entities ?? structuredClone(this.s.party);
+    for (const a of actors) {
+      a.draw_pile = []; a.discard_pile = [];
+      if (!a.is_player) { a.hand = []; a.hand_slots = []; a.card_pool = []; }
     }
     return actors;
   }
@@ -229,9 +229,9 @@ export class CampaignStepper {
       }
       case P.ENCOUNTER_ACTIVE: {
         if (this.combat?.outcome || this.s.eventDone) return [{ kind: "complete" }];
-        if(this.combat) {
-          const commands:Command[]=this.playerTurn||!this.combat.currentActor?this.combat.legal():[{kind:"advance"}];
-          if(!this.combat.selection) for(const id of this.combat.revealable())commands.push({kind:"reveal",id});
+        if (this.combat) {
+          const commands: Command[] = this.playerTurn || !this.combat.currentActor ? this.combat.legal() : [{ kind: "advance" }];
+          if (!this.combat.selection) for (const id of this.combat.revealable()) commands.push({ kind: "reveal", id });
           return commands;
         }
         const enc = this.encounter;
@@ -296,6 +296,7 @@ export class CampaignStepper {
       return reject(legal.some((o) => o.kind === cmd.kind) ? "range" : "phase");
     const record = (extra: object = {}, actual: Command = cmd) => {
       this.last = frame(state, this.rng, actual, extra);
+      s.experiment?.inputs.push(structuredClone(cmd));
     };
     const events: import("./combatStepper").StepEvent[] = [];
     switch (cmd.kind) {
@@ -313,14 +314,14 @@ export class CampaignStepper {
         break;
       case "party":
         s.selectedPartyIds = [...cmd.ids];
-        s.party = deploy(state, this.region, cmd.ids, this.gameData,s.experiment?.energy);
+        s.party = deploy(state, this.region, cmd.ids, this.gameData, s.experiment?.energy);
         record({ actors: s.party.map(actorRecord) });
         this.prepare();
         break;
       case "reveal": {
-        const receipt=b!.reveal(cmd.id,ticket.battle!);
-        if(!receipt.ok)return receipt;
-        record(battleRecord(b!,[]));
+        const receipt = b!.reveal(cmd.id, ticket.battle!);
+        if (!receipt.ok) return receipt;
+        record(battleRecord(b!, []));
         s.revision++;
         return receipt;
       }
@@ -333,16 +334,16 @@ export class CampaignStepper {
           return reject("selection");
         const actual = cmd.kind === "advance" ? b!.recommend()! : cmd;
         const receipt =
-          cmd.kind === "advance" || cmd.kind==="impact"
+          cmd.kind === "advance" || cmd.kind === "impact"
             ? b!.resolveAdvance()
-            : cmd.kind==="brace"?b!.brace(ticket.battle!,cmd.target)
-            : cmd.kind === "end"
-              ? b!.endTurn(ticket.battle!)
-              : b!.playCard(ticket.battle!, cmd.target);
+            : cmd.kind === "brace" ? b!.brace(ticket.battle!, cmd.target)
+              : cmd.kind === "end"
+                ? b!.endTurn(ticket.battle!)
+                : b!.playCard(ticket.battle!, cmd.target);
         if (!receipt.ok) return receipt;
         record(battleRecord(b!, receipt.events), actual);
         s.revision++;
-        return {...receipt, events:publicEvents(receipt.events)};
+        return { ...receipt, events: publicEvents(receipt.events) };
       }
       case "event": {
         const enc = this.encounter!;
@@ -397,8 +398,8 @@ export class CampaignStepper {
       }
       case "draft":
         state.roster.push(s.draftCandidates.find((c) => c.id === cmd.id)!);
-        if(s.experiment && enabled(this.profile,"energy"))
-          s.experiment.energy[cmd.id]=offset(state.roster.at(-1)!.base_stats.Energy);
+        if (s.experiment && enabled(this.profile, "energy"))
+          s.experiment.energy[cmd.id] = offset(state.roster.at(-1)!.base_stats.Energy);
         state.drafted_characters.push(cmd.id);
         s.draftCandidates = [];
         this.rng.shuffle(s.remaining);
@@ -427,7 +428,7 @@ export class CampaignStepper {
     }
     s.revision++;
     events.push({ type: "phase", value: s.phase });
-    return { ok: true, events:publicEvents(events) };
+    return { ok: true, events: publicEvents(events) };
   }
   private prepare() {
     this.s.phase = P.ENCOUNTER_ACTIVE;
@@ -435,7 +436,7 @@ export class CampaignStepper {
     if (enc.type === "event") return;
     const enemies = enc.type === "combat" ? opponents(this.region, enc.enemies, this.registry) : [];
     this.combat = new CombatStepper(this.s.party, enemies, this.cards, {
-      profile:this.profile,key:this.seed+"/"+this.origin,difficulty:this.region.assigned_difficulty,
+      profile: this.profile, key: this.seed + "/" + this.origin, difficulty: this.region.assigned_difficulty,
       encounter: this.origin,
       rng: this.rng,
       enemyCards: this.gameData.cards_by_id,
@@ -449,7 +450,7 @@ export class CampaignStepper {
   toJSON(): CampaignStepperState {
     const snapshot = structuredClone({
       ...this.s,
-      version: this.s.experiment?3 as const:2 as const,
+      version: this.s.experiment ? 3 as const : 2 as const,
       content: this.content,
       rng: this.rng.getState(),
       enemyRegistry: [...this.registry.values()],
@@ -458,6 +459,27 @@ export class CampaignStepper {
     return { ...snapshot, checksum: fingerprint(snapshot) };
   }
   static fromJSON(input: CampaignStepperState, data: GameData) {
+    if (input?.version === 3) {
+      // Reconstruct only from validated inputs. Comparing the complete canonical state
+      // checks pile order, grants, CT, pending commitments, RNG and every reward.
+      const exp = input.experiment;
+      if (!exp || exp.profile === "control" || exp.version !== config.version || !Array.isArray(exp.inputs)
+        || exp.inputs.length !== input.revision || exp.inputs.length > 50000)
+        throw new Error("Unsupported experiment version or inputs");
+      const run = new CampaignStepper(input.state.seed, data, exp.profile);
+      for (const cmd of exp.inputs) {
+        const result = run.submit(cmd, run.capture(cmd.kind === "play" ? cmd.slot : undefined));
+        if (!result.ok) throw new Error("Invalid experimental input");
+      }
+      const selected = input.combat?.selected;
+      if (selected && !run.combat?.selectCard(run.combat.capture(selected.slot)).ok)
+        throw new Error("Invalid pending selection");
+      if (JSON.stringify(run.toJSON()) !== JSON.stringify(input))
+        throw new Error("Inconsistent experimental save");
+      return run;
+    }
+    if (input?.experiment || input?.combat?.profile || input?.combat?.plans || input?.combat?.hazard || input?.combat?.forced)
+      throw new Error("Incompatible profile");
     validate(input, data);
     const { version, content, checksum, rng, enemyRegistry, combat, ...s } = structuredClone(input);
     const step = new CampaignStepper(s.state.seed, data, s.experiment?.profile, restoring);

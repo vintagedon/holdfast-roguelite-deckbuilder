@@ -6,7 +6,7 @@ export const partySelectScreen: ScreenDefinition = {
   render(ctx) {
     const s = ctx.stepper,
       state = s.state;
-    const suggestion = s.recommend();
+    const suggestion = import.meta.env.DEV && new URLSearchParams(location.search).get("manual")==="1"?undefined:s.recommend();
     const ids = suggestion?.kind === "party" ? [...suggestion.ids] : [];
     const ticket = s.capture();
     const rows = state.roster.map((c) => {
