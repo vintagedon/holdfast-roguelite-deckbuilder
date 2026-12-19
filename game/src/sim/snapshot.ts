@@ -1,7 +1,7 @@
 import type { CampaignStepperState } from "./campaignStepper";
 import { pending, pool, upgrades } from "./campaign";
 import { getCurrentStat, maximumHp } from "./turnOrder";
-import { COMBAT_TURN_CAP, Stat, type GameData } from "./types";
+import { AiHeuristic, COMBAT_TURN_CAP, Stat, type GameData } from "./types";
 import { normalizeModifier } from "./loader";
 
 // Accidental corruption and content identity only. Saves are local, untrusted JSON.
@@ -78,6 +78,13 @@ export function validate(input: CampaignStepperState, data: GameData) {
       rng.mt.length === 624 &&
       rng.mt.every((n) => natural(n) && n <= 0xffffffff),
   );
+  for (const e of s.enemyRegistry) {
+    requireValid(/^enemy-\d+:/.test(e.id) && !ids.includes(e.id) && typeof e.name === "string");
+    requireValid(Object.keys(e.base_stats).length === Object.values(Stat).length &&
+      Object.values(Stat).every(k => natural(e.base_stats[k]) && e.base_stats[k] > 0));
+    requireValid(typeof e.is_elite === "boolean" && Object.values(AiHeuristic).includes(e.ai_heuristic_tag));
+    requireValid(e.card_pool.length > 0 && unique(e.card_pool) && e.card_pool.every(id => pool(data).includes(id)));
+  }
   const worlds = [...s.offers.map((o) => o.id), ...s.worldCandidates, ...s.remaining];
   requireValid(
     unique(worlds) &&

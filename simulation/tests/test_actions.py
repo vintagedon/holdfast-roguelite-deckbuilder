@@ -203,3 +203,13 @@ def test_direct_plus_area_uses_earlier_shred_and_never_hits_dead_twice():
         (b.id, 11000),
         (c.id, 8000),
     ]
+
+
+def test_support_targets_injured_ally_not_healthy_caster_or_enemy():
+    from agents.heuristics import AggressiveAI, BalancedAI, DefensiveAI
+    a, b = pair()
+    wounded, _ = pair()
+    wounded.id = "ally"
+    change_hp(wounded, -50000)
+    for policy in (AggressiveAI(), BalancedAI(), DefensiveAI()):
+        assert policy.select_card(a, [cards["phalanx_01"]], [a, wounded], [b])[1] == [wounded]

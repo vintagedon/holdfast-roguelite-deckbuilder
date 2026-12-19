@@ -178,3 +178,14 @@ it("resolves the final legal hit before the cap and refuses further advance", ()
   expect(c.advance()).toMatchObject({ ok: false, reason: "terminal" });
   expect(c.toJSON()).toEqual(terminal);
 });
+
+it("scores support on the wounded ally even with a healthy caster", async () => {
+  const {AggressiveAI, DefensiveAI, BalancedAI} = await import("../strategies");
+  const data = await loadGameDataFromPath("../data");
+  const caster = entity("hero",true), ally = entity("ally",true);
+  caster.current_energy = 3000;
+  ally.current_hp = 1000;
+  for (const ai of [new AggressiveAI(),new DefensiveAI(),new BalancedAI()]) {
+    expect(ai.selectCard(caster,[data.cards_by_id.phalanx_01],[caster,ally],[entity("foe",false)])![1]).toEqual([ally]);
+  }
+});

@@ -167,3 +167,19 @@ it("keeps 1 HP and a fallen ally through encounter carry, restore and three safe
     ]);
   }
 });
+
+it.each(["card", "stats", "collision"])("refuses future enemy %s before replacing a good save", (kind) => {
+  const run = new CampaignStepper(1, data);
+  saveCampaign(run);
+  const good = localStorage.getItem("holdfast_save_v2");
+  const {checksum, ...value} = run.toJSON();
+  const foe = value.enemyRegistry[0];
+  if (kind === "card") foe.card_pool[0] = "unknown";
+  if (kind === "stats") Reflect.deleteProperty(foe.base_stats, "HP");
+  if (kind === "collision") {
+    const fight = value.state.region_states.flatMap(r=>r.region.encounters).find(e=>e.type==="combat")!;
+    fight.enemies[0] = foe.id = value.state.roster[0].id;
+  }
+  expect(()=>CampaignStepper.fromJSON({...value,checksum:fingerprint(value)},data)).toThrow();
+  expect(localStorage.getItem("holdfast_save_v2")).toEqual(good);
+});
