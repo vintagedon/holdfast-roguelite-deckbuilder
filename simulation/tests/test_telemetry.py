@@ -106,7 +106,7 @@ class TestCombatTelemetryPopulated:
     def test_speed_action_ratios_positive(self):
         result = self._run_simple_combat()
         for eid, ratio in result.speed_action_ratios.items():
-            assert ratio >= 0.0, f"speed_action_ratios[{eid}] is negative: {ratio}"
+            assert (ratio is None if not result.enemy_activations else ratio >= 0.0), f"speed_action_ratios[{eid}] is negative: {ratio}"
 
     def test_final_hp_populated(self):
         result = self._run_simple_combat()

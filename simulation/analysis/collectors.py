@@ -345,7 +345,7 @@ def collect_speed_stats(result: MonteCarloResult) -> SpeedAnalysis:
         for strategy_name, cr in strats.items():
             for enc in cr.encounter_results:
                 if isinstance(enc, CombatResult) and enc.speed_action_ratios:
-                    ratios = list(enc.speed_action_ratios.values())
+                    ratios = [r for r in enc.speed_action_ratios.values() if r is not None]
                     all_ratios.extend(ratios)
                     if any(r > 3 for r in ratios):
                         flagged_combats += 1

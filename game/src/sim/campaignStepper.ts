@@ -32,6 +32,7 @@ import {
   type Enemy,
   type GameData,
 } from "./types";
+import { publicEvents, publicFrame } from "./public";
 import { fingerprint, validate } from "./snapshot";
 
 export enum CampaignStepperPhase {
@@ -145,7 +146,9 @@ export class CampaignStepper {
   get party() {
     return this.combat?.snapshot().entities ?? structuredClone(this.s.party);
   }
-  get receipt() {
+  get receipt() { return publicFrame(this.last); }
+  /** Privileged, for parity checks only. */
+  get diagnosticFrame() {
     return structuredClone(this.last);
   }
   get candidates() {
@@ -307,7 +310,7 @@ export class CampaignStepper {
         if (!receipt.ok) return receipt;
         record(battleRecord(b!, receipt.events), actual);
         s.revision++;
-        return receipt;
+        return {...receipt, events:publicEvents(receipt.events)};
       }
       case "event": {
         const enc = this.encounter!;
@@ -390,7 +393,7 @@ export class CampaignStepper {
     }
     s.revision++;
     events.push({ type: "phase", value: s.phase });
-    return { ok: true, events };
+    return { ok: true, events:publicEvents(events) };
   }
   private prepare() {
     this.s.phase = P.ENCOUNTER_ACTIVE;

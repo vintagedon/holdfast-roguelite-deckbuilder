@@ -189,3 +189,11 @@ it("scores support on the wounded ally even with a healthy caster", async () => 
     expect(ai.selectCard(caster,[data.cards_by_id.phalanx_01],[caster,ally],[entity("foe",false)])![1]).toEqual([ally]);
   }
 });
+
+it("presents 310 raw HP as living and hides draw and discard copies", async () => {
+  const { publicEvents } = await import("../public");
+  const hp = {type:"tick" as const,id:"hero",source:"burn",damageDisplay:4,damageRaw:4000,
+    healingDisplay:0,healingRaw:0,hpRaw:310,hpDisplay:0};
+  expect(publicEvents([{type:"draw",id:"foe",copies:["secret"]},hp,
+    {type:"discard",id:"foe",copies:["secret"]}])).toEqual([{...hp,hpDisplay:0.31}]);
+});

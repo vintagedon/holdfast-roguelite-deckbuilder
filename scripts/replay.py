@@ -77,10 +77,25 @@ def routes():
         if name == "controlled":
             data.world_deck = [w for w in data.world_deck if w.id in LIVE_WORLD]
         trace = []
+        player = policy()
+        if name.startswith("balanced"):
+            # These two historical fixtures recorded the old support fallback.
+            # Replay the explicit recipient, while audit() checks live suggestions.
+            original = json.loads((root/"game/src/sim/__fixtures__/routes.json").read_text())
+            commands = next(r["commands"] for r in original if r["name"] == name)
+            choose = player.select_card
+            def historical(caster, cards, allies, foes):
+                proposal = choose(caster, cards, allies, foes)
+                if proposal and len(trace) < len(commands):
+                    cmd = commands[len(trace)]
+                    if cmd.get("target"):
+                        return proposal[0], [e for e in allies+foes if e.id == cmd["target"]]
+                return proposal
+            player.select_card = historical
         run_campaign(
             seed,
             data,
-            policy(),
+            player,
             limit=1 if name == "attrition" or name.startswith("balanced") else 2,
             trace=trace,
         )

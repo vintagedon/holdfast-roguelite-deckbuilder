@@ -37,7 +37,9 @@ export interface CombatResult {
   healing_done: Record<string, number>;
   final_hp: Record<string, number>;
   hit_turn_cap: boolean;
-  speed_action_ratios: Record<string, number>;
+  speed_action_ratios: Record<string, number|null>;
+  harm_raw: Record<string, number>;
+  enemy_activations: number;
 }
 
 export interface HazardResult {
@@ -78,6 +80,7 @@ export function resolveCombat(
 export function runBattle(battle: CombatStepper, options: BattleOptions = {}): CombatResult {
   const initial = battle.snapshot().entities;
   const counters = (): Record<string, number> => Object.fromEntries(initial.map((e) => [e.id, 0]));
+  const harm_raw: Record<string, number> = {};
   const turns = counters(),
     dealt = counters(),
     taken = counters(),
@@ -117,6 +120,8 @@ export function runBattle(battle: CombatStepper, options: BattleOptions = {}): C
       if (ev.type === "turn" && ev.id in turns) turns[ev.id]++;
       if (ev.type === "payment") payment = ev;
       if ("damageDisplay" in ev) {
+        const source = ev.type + "/" + ev.source;
+        harm_raw[source] = (harm_raw[source] ?? 0) + ev.damageRaw;
         taken[ev.id] += ev.damageDisplay;
         damage += ev.damageDisplay;
         healing += ev.healingDisplay;
@@ -155,8 +160,9 @@ export function runBattle(battle: CombatStepper, options: BattleOptions = {}): C
     final_hp: Object.fromEntries(
       actors.map((e) => [e.id, Math.floor(getCurrentStat(e, Stat.HP) / STAT_SCALE)]),
     ),
+    harm_raw, enemy_activations:total,
     speed_action_ratios: Object.fromEntries(
-      [...heroes].map((id) => [id, total ? (turns[id] * foes.length) / total : 0]),
+      [...heroes].map((id) => [id, total ? (turns[id] * foes.length) / total : null]),
     ),
   };
 }

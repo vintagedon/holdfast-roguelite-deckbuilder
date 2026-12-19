@@ -66,7 +66,7 @@ class TestDeepFocusFix:
                 if not isinstance(enc, CombatResult):
                     continue
                 for entity_id, ratio in enc.speed_action_ratios.items():
-                    if ratio > 30:
+                    if ratio is not None and ratio > 30:
                         violations.append((seed, entity_id, ratio))
 
         assert not violations, (

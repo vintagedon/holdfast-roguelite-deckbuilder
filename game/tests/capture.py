@@ -401,6 +401,14 @@ def walk(page: Page, captured: set[str], errors: list[str], base_url: str) -> No
                 )
                 if k in r
             }
+            if wanted["cmd"]["kind"] == "play":
+                wanted["cmd"] = dict(kind="play", target=wanted["cmd"]["target"])
+            if "events" in wanted:
+                wanted["events"] = [e.copy() for e in wanted["events"] if e["type"] not in ("draw","discard")]
+                for e in wanted["events"]:
+                    if "hpRaw" in e:
+                        for k in ("hp","healing","damage"):
+                            e[k+"Display"] = e[k+"Raw"]/1000
             if shown != wanted:
                 raise AssertionError(
                     f"{name} decision {i} expected {wanted}, observed {shown}"

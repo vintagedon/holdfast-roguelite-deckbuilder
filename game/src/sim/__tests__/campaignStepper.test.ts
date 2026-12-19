@@ -112,13 +112,13 @@ for (const route of routes) {
             }
             expect(s.submit(input, ticket).ok, "decision " + i).toBe(true);
           }
-          expect(hash(restored.receipt), "restore " + i).toBe(expected);
+          expect(hash(restored.diagnosticFrame), "restore " + i).toBe(expected);
           expect(restored.legal()).toEqual(control.legal());
           expect(JSON.stringify(restored)).toBe(JSON.stringify(control));
           restored = reload(restored);
         }
-        expect(hash(control.receipt), "interactive " + i).toBe(expected);
-        if ((control.receipt as { events?: { tier?: number }[] }).events?.some((e) => e.tier === 2))
+        expect(hash(control.diagnosticFrame), "interactive " + i).toBe(expected);
+        if ((control.diagnosticFrame as { events?: { tier?: number }[] }).events?.some((e) => e.tier === 2))
           used = true;
       }
       if (attrition) {

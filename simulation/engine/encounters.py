@@ -49,9 +49,12 @@ class CombatResult:
         default_factory=dict
     )  # entity_id → HP at combat end
     hit_turn_cap: bool = False  # did this combat reach 200 turns?
-    speed_action_ratios: dict[str, float] = field(
+    speed_action_ratios: dict[str, float | None] = field(
         default_factory=dict
     )  # entity_id → turns_taken / avg_enemy_turns
+
+    harm_raw: dict[str, int] = field(default_factory=dict)
+    enemy_activations: int = 0
 
 
 @dataclass
@@ -96,7 +99,7 @@ def resolve_combat(
 def run_battle(battle, strategy=None, observe=None):
     entities = battle.entities
     turns, dealt, taken, healed = ({e.id: 0 for e in entities} for _ in range(4))
-    plays, logs = [], []
+    plays, logs, harm = [], [], {}
     while not battle.outcome:
         cmd = battle.recommend(strategy)
         events = battle.commit(cmd)
@@ -111,6 +114,8 @@ def run_battle(battle, strategy=None, observe=None):
             if kind == "payment":
                 payment = ev
             if kind in ("hp", "tick", "pulse"):
+                key = f"{kind}/{ev['source']}"
+                harm[key] = harm.get(key, 0) + ev["damageRaw"]
                 taken[ev["id"]] += ev["damageDisplay"]
                 damage += ev["damageDisplay"]
                 healing += ev["healingDisplay"]
@@ -133,7 +138,7 @@ def run_battle(battle, strategy=None, observe=None):
             )
     foes = [turns[e.id] for e in entities if not e.is_player]
     ratios = {
-        e.id: turns[e.id] * len(foes) / sum(foes) if sum(foes) else 0
+        e.id: turns[e.id] * len(foes) / sum(foes) if sum(foes) else None
         for e in entities
         if e.is_player
     }
@@ -151,6 +156,8 @@ def run_battle(battle, strategy=None, observe=None):
         {e.id: get_current_stat(e, Stat.HP) // STAT_SCALE for e in entities},
         battle.outcome == "timeout",
         ratios,
+        harm,
+        sum(foes),
     )
 
 

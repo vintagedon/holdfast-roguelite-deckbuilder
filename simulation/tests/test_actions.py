@@ -213,3 +213,21 @@ def test_support_targets_injured_ally_not_healthy_caster_or_enemy():
     change_hp(wounded, -50000)
     for policy in (AggressiveAI(), BalancedAI(), DefensiveAI()):
         assert policy.select_card(a, [cards["phalanx_01"]], [a, wounded], [b])[1] == [wounded]
+
+
+def test_burn_credit_and_zero_opportunity():
+    from engine.encounters import resolve_combat
+    a,b=pair()
+    a.card_pool=["immolate_01"]
+    b.card_pool=[]
+    b.current_hp=4000
+    result=resolve_combat([a],[b],cards)
+    assert any(key.startswith("tick/combat/immolate_01/") and v==4000 for key,v in result.harm_raw.items())
+    assert not result.damage_dealt[a.id]  # direct only
+    a,b=pair()
+    b.current_hp=310
+    a.card_pool=["arcane_strike_01"]
+    a.base_stats[Stat.Speed]=200000
+    result=resolve_combat([a],[b],cards)
+    assert result.harm_raw["hp/arcane_strike_01"]==310
+    assert not result.enemy_activations and result.speed_action_ratios[a.id] is None
