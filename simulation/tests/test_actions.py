@@ -2,18 +2,17 @@ import random
 import sys
 from pathlib import Path
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from campaign.loader import load_game_data
 from campaign.runner import (
+    apply_card_upgrade,
     character_to_combat_entity,
     enemy_data_to_combat_entity,
-    apply_card_upgrade,
 )
-from engine.actions import play_card, targets, start
+from engine.actions import play_card, start, targets
 from engine.battle import Battle
-from engine.turn_order import change_hp, maximum_hp, replace_modifiers, get_current_stat
-from models.enums import Stat, Target, Operation
+from engine.turn_order import change_hp, get_current_stat, maximum_hp, replace_modifiers
+from models.enums import Operation, Stat, Target
 
 data = load_game_data()
 cards = data.cards_by_id

@@ -49,11 +49,11 @@ class TestCampaignTelemetryPopulated:
         )
 
     def test_drafted_character_ids_match_regions_cleared(self):
-        """One character is drafted per region conquered."""
+        """One character is drafted per nonfinal conquest."""
         gd = _load()
         result = run_campaign(42, gd, AggressiveAI())
         # drafted characters count == regions cleared (one draft per conquest)
-        assert len(result.drafted_character_ids) == result.regions_cleared
+        assert len(result.drafted_character_ids) == min(5, result.regions_cleared)
 
     def test_upgrade_branches_chosen_is_dict(self):
         """upgrade_branches_chosen should always be a dict (may be empty if no upgrade trees in data)."""

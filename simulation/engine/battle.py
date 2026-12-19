@@ -1,17 +1,21 @@
 """Deterministic activation loop. An explicit decision advances one boundary."""
 
-from engine.actions import targets, play_card, start, expire
-from engine.turn_order import (
-    Stat,
-    get_current_stat,
-    maximum_hp,
-    initialize_deck,
-    draw_cards,
-    discard_hand,
-    tick_until_next_turn,
-    HAND_SIZE,
-)
+from dataclasses import dataclass
+
 from agents.enemy_ai_v2 import pick_enemy_action_v2
+from engine.actions import expire, grant, hp_event, play_card, start, targets
+from engine.turn_order import (
+    HAND_SIZE,
+    Stat,
+    discard_hand,
+    draw_cards,
+    get_current_stat,
+    initialize_deck,
+    maximum_hp,
+    replace_modifiers,
+    tick_until_next_turn,
+)
+from models.enums import Operation
 
 COMBAT_TURN_CAP = 200
 
@@ -32,8 +36,40 @@ def actor_record(e):
     ]
 
 
+@dataclass
+class Environment:
+    terms: list
+    remaining: int
+    ct: int = 0
+    id: str = "environment"
+
+
+def pulse(clock, entities, events):
+    clock.remaining -= 1
+    for e in entities:
+        if not e.is_alive:
+            continue
+        mods = list(e.active_modifiers)
+        for i, m in enumerate(clock.terms):
+            if m.stat == Stat.HP and m.operation == Operation.FLAT_SUB:
+                hp_event(
+                    e,
+                    -max(0, m.value - get_current_stat(e, Stat.Defense)),
+                    events,
+                    "pulse",
+                    "environment",
+                )
+                if not e.is_alive:
+                    break
+            else:
+                term = grant(e, mods, m, "hazard", "pulse", i, "environment")
+                events.append(dict(type="grant", id=e.id, term=term.model_dump()))
+        replace_modifiers(e, mods)
+
+
 class Battle:
-    def __init__(self, party, enemies, cards, rng, enemy_cards=None):
+    def __init__(self, party, enemies, cards, rng, enemy_cards=None, environment=None):
+        self.environment = environment
         self.entities = party + enemies
         self.cards = cards
         self.enemy_cards = cards if enemy_cards is None else enemy_cards
@@ -106,6 +142,9 @@ class Battle:
     def check(self, events):
         if not any(e.is_player and e.is_alive for e in self.entities):
             self.outcome = "defeat"
+        elif self.environment:
+            if not self.environment.remaining:
+                self.outcome = "victory"
         elif not any(not e.is_player and e.is_alive for e in self.entities):
             self.outcome = "victory"
         elif not self.active and self.turn >= COMBAT_TURN_CAP:
@@ -129,11 +168,14 @@ class Battle:
         events = []
         e = self.active
         if cmd["kind"] == "advance":
-            e = tick_until_next_turn(self.entities)
+            e = tick_until_next_turn(self.entities, self.environment)
             self.turn += 1
             events.append(dict(type="turn", id=e.id))
-            self.cutoff = start(e, events)
-            if e.is_alive:
+            if self.environment is e:
+                pulse(e, self.entities, events)
+            else:
+                self.cutoff = start(e, events)
+            if e is not self.environment and e.is_alive:
                 self.active = e
                 draw_cards(e, HAND_SIZE, self.rng)
                 e.hand_slots = list(range(len(e.hand)))

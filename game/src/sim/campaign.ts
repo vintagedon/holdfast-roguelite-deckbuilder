@@ -1,9 +1,33 @@
-import { resolveCombat, resolveEvent, resolveHazard, type CombatResult, type EventResult, type HazardResult } from "./encounters";
+import {
+  carry,
+  eventOptions,
+  resolveCombat,
+  resolveEvent,
+  resolveHazard,
+  type CombatResult,
+  type EventResult,
+  type HazardResult,
+} from "./encounters";
 import { generateCharacter, generateRegion } from "./generation";
 import { SeededRng } from "./rng";
 import { createStrategy, type PlayerStrategy, type StrategyCampaignState } from "./strategies";
+import { scoped } from "./actions";
+import { actorRecord, battleRecord, frame } from "./replay";
 import { createCombatEntity } from "./turnOrder";
-import { AiHeuristic, Operation, STAT_SCALE, type CampaignState, type Card, type Character, type CombatEntity, type Enemy, type GameData, type Modifier, type RegionState, type UpgradeEntry } from "./types";
+import {
+  AiHeuristic,
+  Operation,
+  Stat,
+  type CampaignState,
+  type Card,
+  type Character,
+  type CombatEntity,
+  type Enemy,
+  type GameData,
+  type Modifier,
+  type RegionState,
+  type UpgradeEntry,
+} from "./types";
 
 export interface CampaignResult {
   seed: number;
@@ -19,6 +43,7 @@ export interface CampaignResult {
   world_cards_accepted_ids: string[];
   world_cards_skipped_ids: string[];
   upgrade_branches_chosen: Record<string, string>;
+  upgrade_history: [string, string][];
   region_order: string[];
   region_difficulties: Record<string, number>;
   starting_roster_ids: string[];
@@ -40,16 +65,18 @@ export function createCampaignState(seed: number): CampaignState {
     drafted_characters: [],
     game_over: false,
     victory: false,
-    campaign_log: []
+    campaign_log: [],
   };
 }
 
-function createStrategyState(seed: number, rng: SeededRng): StrategyCampaignState {
+export function createStrategyState(seed: number, rng: SeededRng): StrategyCampaignState {
   return { ...createCampaignState(seed), rng };
 }
 
 export function partySize(state: CampaignState): number {
-  const bonus = state.active_outpost_upgrades.some((upgrade) => upgrade.special_effect === "party_size+1") ? 1 : 0;
+  const bonus = state.active_outpost_upgrades.some((upgrade) => upgrade.special_effect === "party_size+1")
+    ? 1
+    : 0;
   return Math.min(3 + bonus, state.roster.length);
 }
 
@@ -61,15 +88,23 @@ export function unconqueredRegions(state: CampaignState): RegionState[] {
   return state.region_states.filter((region) => !region.conquered);
 }
 
-export function characterToCombatEntity(character: Character, activeWorldMods: Modifier[], activeOutpostMods: Modifier[]): CombatEntity {
-  return createCombatEntity({
+export function characterToCombatEntity(
+  character: Character,
+  activeWorldMods: Modifier[],
+  activeOutpostMods: Modifier[],
+): CombatEntity {
+  const e = createCombatEntity({
     id: character.id,
     name: character.name,
     base_stats: { ...character.base_stats },
-    active_modifiers: [character.innate_passive, ...activeWorldMods, ...activeOutpostMods],
+
     is_player: true,
-    card_pool: []
+    card_pool: [],
   });
+  scoped([e], [character.innate_passive], "trait", character.id, character.id);
+  scoped([e], activeOutpostMods, "outpost", "base");
+  scoped([e], activeWorldMods, "world", "deck");
+  return e;
 }
 
 export function enemyDataToCombatEntity(enemy: Enemy): CombatEntity {
@@ -79,218 +114,274 @@ export function enemyDataToCombatEntity(enemy: Enemy): CombatEntity {
     base_stats: { ...enemy.base_stats },
     is_player: false,
     card_pool: [...enemy.card_pool],
-    ai_heuristic: enemy.ai_heuristic_tag
+    ai_heuristic: enemy.ai_heuristic_tag,
   });
 }
 
-export function applyCardUpgrade(card: Card, branchKey: string, upgradeTrees: Record<string, Record<string, UpgradeEntry>>): Card {
+export function applyCardUpgrade(
+  card: Card,
+  branchKey: string,
+  upgradeTrees: Record<string, Record<string, UpgradeEntry>>,
+): Card {
   const entry = upgradeTrees[card.id]?.[branchKey];
   if (!entry) return card;
   return {
     ...card,
     effects: [...card.effects, ...entry.added_effects],
-    upgrade_tier: card.upgrade_tier + 1
+    upgrade_tier: card.upgrade_tier + 1,
   };
 }
 
-function fallbackEnemy(enemyId: string, cardIds: string[]): Enemy {
-  return {
-    id: enemyId,
-    name: enemyId.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
-    base_stats: { HP: 50 * STAT_SCALE, Power: 50 * STAT_SCALE, Speed: 50 * STAT_SCALE, Defense: 50 * STAT_SCALE, Energy: 50 * STAT_SCALE },
-    card_pool: cardIds.slice(0, 2),
-    ai_heuristic_tag: AiHeuristic.balanced,
-    is_elite: false
-  };
+export function pending(id: string) {
+  return !["forced_march", "rations_cut", "reckless_assault", "heavy_armor"].includes(id);
 }
-
-export function runCampaign(seed: number, gameData: GameData, strategyInput: AiHeuristic | "aggressive" | "defensive" | "balanced" | PlayerStrategy = AiHeuristic.aggressive): CampaignResult {
-  const rng = new SeededRng(seed);
-  const state = createStrategyState(seed, rng);
-  const strategy = typeof strategyInput === "string" ? createStrategy(strategyInput as AiHeuristic) : strategyInput;
-  const encounterResults: Array<CombatResult | HazardResult | EventResult> = [];
-  const localCards = { ...gameData.cards_by_id };
-  const allCardIds = Object.entries(localCards).filter(([, card]) => !card.tags.includes("hazard")).map(([id]) => id);
-  const enemyRegistry = new Map<string, Enemy>();
-  const regionDifficulties: Record<string, number> = {};
-  const regionOrder: string[] = [];
-  const upgradeBranchesChosen: Record<string, string> = {};
-  const worldCardsAcceptedIds: string[] = [];
-  const worldCardsSkippedIds: string[] = [];
-  const draftedCharacterIds: string[] = [];
-  let totalTurns = 0;
-  let worldCardsDrawn = 0;
-  let worldCardsSkipped = 0;
-  let resourcesSpent = 0;
-
-  for (let difficulty = 1; difficulty <= 6; difficulty += 1) {
-    const region = generateRegion(rng, difficulty, allCardIds, gameData.flavor, { regionAdjectives: gameData.flavor.region_adjectives, enemyRegistry, cardsById: localCards });
+export function pool(data: GameData) {
+  return Object.keys(data.cards_by_id).filter((id) => !data.cards_by_id[id].tags.includes("hazard"));
+}
+export function initialize(
+  state: CampaignState,
+  data: GameData,
+  rng: SeededRng,
+  enemyRegistry: Map<string, Enemy>,
+) {
+  for (let difficulty = 1; difficulty <= 6; difficulty++) {
+    const region = generateRegion(rng, difficulty, pool(data), data.flavor, {
+      enemyRegistry,
+      cardsById: data.cards_by_id,
+    });
     region.id = `region-${difficulty}`;
-    state.region_states.push({ region, conquered: false, research_level: 0, assigned_difficulty: difficulty });
-    regionDifficulties[region.id] = difficulty;
+    state.region_states.push({
+      region,
+      conquered: false,
+      research_level: 0,
+      assigned_difficulty: difficulty,
+    });
   }
-
-  const candidates = Array.from({ length: 5 }, () => generateCharacter(rng, gameData.generation_bounds, gameData.flavor)).map((c, i) => ({...c, id: `starter-${i}`}))
-    .sort((a, b) => Object.values(b.base_stats).reduce((sum, value) => sum + value, 0) - Object.values(a.base_stats).reduce((sum, value) => sum + value, 0));
-  for (const starter of candidates.slice(0, 2)) {
-    state.roster.push(starter);
-    state.campaign_log.push(`Starting character: ${starter.name}`);
+  const sum = (c: Character) => Object.values(c.base_stats).reduce((n, v) => n + v, 0);
+  state.roster = Array.from({ length: 5 }, (_, i) => ({
+    ...generateCharacter(rng, data.generation_bounds, data.flavor),
+    id: `starter-${i}`,
+  }))
+    .sort((a, b) => sum(b) - sum(a))
+    .slice(0, 2);
+  rng.choice(state.region_states).research_level = 1;
+}
+export function initialRecord(state: CampaignState, data: GameData) {
+  return {
+    regions: state.region_states.map((r) => [r.region.id, r.region.name]),
+    starters: state.roster.map((c) => c.id),
+    cards: pool(data),
+    world: data.world_deck.map((w) => w.id),
+  };
+}
+export function deploy(state: CampaignState, region: RegionState, ids: string[], data: GameData) {
+  if (!ids.length || ids.length > partySize(state) || new Set(ids).size !== ids.length)
+    throw new Error("invalid party");
+  const party = ids.map((id) => {
+    const c = state.roster.find((c) => c.id === id);
+    if (!c) throw new Error("unknown actor");
+    const e = characterToCombatEntity(
+      c,
+      state.active_world_modifiers,
+      state.active_outpost_upgrades.flatMap((o) => o.effects),
+    );
+    e.card_pool = pool(data);
+    return e;
+  });
+  scoped(party, region.region.modifier_stack, "region", region.region.id);
+  return party;
+}
+export function opponents(rs: RegionState, ids: string[], registry: Map<string, Enemy>) {
+  const foes = ids.map((k) => enemyDataToCombatEntity(registry.get(k)!));
+  scoped(foes, rs.region.modifier_stack, "region", rs.region.id);
+  return foes;
+}
+export function conquer(state: CampaignState, rs: RegionState, ids: string[]) {
+  rs.conquered = true;
+  state.turn_number++;
+  state.victory = state.turn_number === 6;
+  if (state.victory) return;
+  const m = rs.region.meta_reward;
+  for (const c of state.roster.filter((c) => ids.includes(c.id))) {
+    const base = c.base_stats[m.stat];
+    c.base_stats[m.stat] =
+      m.operation === Operation.FLAT_ADD ? base + m.value : Math.floor((base * (100 + m.value)) / 100);
   }
-  const startingRosterIds = state.roster.map((character) => character.id);
+  state.resources += 50;
+  state.skip_tokens++;
+}
+export function completion(state: CampaignState, party: CombatEntity[], origin: string, outcome: string) {
+  return {
+    origin,
+    outcome,
+    actors: party.map(actorRecord),
+    roster: state.roster.map((c) => [c.id, Object.values(Stat).map((k) => c.base_stats[k])]),
+  };
+}
+export function upgrades(state: CampaignState, data: GameData) {
+  return pool(data).flatMap((card) => {
+    const prior = state.card_upgrades_applied[card] ?? [];
+    return Object.entries(data.upgrade_trees[card] ?? {}).flatMap(([branch, m]) =>
+      m.tier === prior.length + 1 &&
+      !prior.includes(branch) &&
+      (!m.prerequisite || prior.includes(m.prerequisite)) &&
+      !m.exclusions.some((key) => prior.includes(key))
+        ? [{ kind: "upgrade" as const, card, branch }]
+        : [],
+    );
+  });
+}
+export function recruit(data: GameData, rng: SeededRng, turn: number) {
+  return Array.from({ length: 3 }, (_, i) => ({
+    ...generateCharacter(rng, data.generation_bounds, data.flavor),
+    id: `draft-${turn}-${i}`,
+  }));
+}
 
-  const unrevealed = state.region_states.filter((region) => region.research_level === 0);
-  if (unrevealed.length > 0) {
-    const reveal = rng.choice(unrevealed);
-    reveal.research_level = 1;
-    state.campaign_log.push(`Free intel: ${reveal.region.name} revealed to level 1`);
-  }
-
-  const remainingWorldDeck = [...gameData.world_deck];
-  while (!state.game_over && !state.victory) {
-    while (true) {
-      const researchTarget = strategy.selectResearch(state, gameData);
-      if (!researchTarget || researchTarget.research_level >= 4) break;
-      const layer = researchTarget.region.research_layers[researchTarget.research_level];
-      if (state.resources < layer.cost) break;
+export interface BatchOptions {
+  trace?: unknown[];
+  choosePlay?: import("./encounters").BattleOptions["choosePlay"];
+  limit?: number;
+}
+export function runCampaign(
+  seed: number,
+  data: GameData,
+  strategyInput:
+    AiHeuristic | "aggressive" | "defensive" | "balanced" | PlayerStrategy = AiHeuristic.aggressive,
+  options: BatchOptions = {},
+): CampaignResult {
+  const rng = new SeededRng(seed),
+    state = createStrategyState(seed, new SeededRng(seed));
+  const strategy =
+    typeof strategyInput === "string" ? createStrategy(strategyInput as AiHeuristic) : strategyInput;
+  const registry = new Map<string, Enemy>();
+  const local = { ...data.cards_by_id };
+  const results: CampaignResult["encounter_results"] = [];
+  const remaining = data.world_deck.map((w) => w.id),
+    accepted: string[] = [],
+    skipped: string[] = [],
+    order: string[] = [];
+  const history: [string, string][] = [];
+  const record = (cmd: object, payload?: object) => options.trace?.push(frame(state, rng, cmd, payload));
+  let total = 0,
+    spent = 0;
+  initialize(state, data, rng, registry);
+  const initial = initialRecord(state, data);
+  record({ kind: "begin", seed }, initial);
+  while (!state.game_over && state.turn_number < (options.limit ?? 6) && !state.victory) {
+    for (let rs = strategy.selectResearch(state, data); rs; rs = strategy.selectResearch(state, data)) {
+      const layer = rs.region.research_layers[rs.research_level];
+      if (!layer || rs.conquered || layer.cost > state.resources) break;
+      spent += layer.cost;
       state.resources -= layer.cost;
-      resourcesSpent += layer.cost;
-      researchTarget.research_level += 1;
-      state.campaign_log.push(`Researched ${researchTarget.region.name} to level ${researchTarget.research_level} (cost ${layer.cost})`);
+      rs.research_level++;
+      record({ kind: "research", region: rs.region.id });
     }
-
-    if (unconqueredRegions(state).length === 0) {
-      state.victory = true;
-      state.campaign_log.push("Victory! All 6 regions conquered.");
-      break;
-    }
-    const target = strategy.selectRegion(state, gameData);
-    state.campaign_log.push(`Assaulting ${target.region.name} (difficulty ${target.assigned_difficulty})`);
-    regionOrder.push(target.region.id);
-
-    const partyChars = strategy.selectParty(state, gameData, target);
-    let party = partyChars.map((character) => characterToCombatEntity(character, state.active_world_modifiers, state.active_outpost_upgrades.flatMap((upgrade) => upgrade.effects)));
-    for (const entity of party) entity.card_pool = allCardIds;
-    let wiped = false;
-
-    for (const encounter of target.region.encounters) {
-      if (encounter.type === "combat") {
-        const enemies = encounter.enemies.map((enemyId) => enemyDataToCombatEntity(enemyRegistry.get(enemyId) ?? gameData.enemies_by_id[enemyId] ?? fallbackEnemy(enemyId, encounter.enemy_cards)));
-        const result = resolveCombat(party, enemies, localCards, { region_modifiers: target.region.modifier_stack, player_strategy: strategy, strategy_state: state, rng });
-        encounterResults.push(result);
-        totalTurns += result.turns_taken;
-        if (!result.player_won) {
-          state.game_over = true;
-          wiped = true;
-          state.campaign_log.push(`Party wiped in combat at ${encounter.name}!`);
-          break;
-        }
-        party = result.final_state.filter((entity) => entity.is_player && entity.is_alive);
-        if (party.length === 0) {
-          state.game_over = true;
-          wiped = true;
-        }
-      } else if (encounter.type === "hazard") {
-        const result = resolveHazard(party, encounter.hazard_modifiers, encounter.hazard_duration, target.region.modifier_stack);
-        encounterResults.push(result);
-        if (!result.survived) {
-          state.game_over = true;
-          wiped = true;
-          state.campaign_log.push(`Party wiped in hazard at ${encounter.name}!`);
-          break;
-        }
-        party = result.final_state.filter((entity) => entity.is_alive);
-        if (party.length === 0) {
-          state.game_over = true;
-          wiped = true;
-        }
+    const rs = strategy.selectRegion(state, data);
+    if (rs.conquered || !state.region_states.includes(rs)) throw new Error("invalid region");
+    const region = rs.region.id;
+    order.push(region);
+    record({ kind: "region", region });
+    const ids = strategy.selectParty(state, data, rs).map((c) => c.id);
+    let party = deploy(state, rs, ids, data);
+    record({ kind: "party", ids }, { actors: party.map(actorRecord) });
+    for (const [i, enc] of rs.region.encounters.entries()) {
+      const origin = region + "/" + i;
+      const opts: import("./encounters").BattleOptions = {
+        rng,
+        choosePlay: options.choosePlay,
+        enemyCards: data.cards_by_id,
+        player_strategy: strategy,
+        observe: options.trace ? (b, c, events) => record(c, battleRecord(b, events)) : undefined,
+      };
+      let outcome = "victory";
+      if (enc.type === "event") {
+        const picks = eventOptions(party, enc.choices);
+        const preferred = strategy.selectEventChoice(enc.choices, state);
+        const pick = picks.find((p) => p.choice === preferred) ?? picks[0];
+        const result = resolveEvent(party, enc.choices, pick.choice, pick.payer, origin);
+        results.push(result);
+        party = result.final_state;
+        record({ kind: "event", ...pick }, { events: result.events, actors: party.map(actorRecord) });
+      } else if (enc.type === "hazard") {
+        const result = resolveHazard(party, enc.hazard_modifiers, enc.hazard_duration, [], local, opts);
+        results.push(result);
+        party = result.final_state;
+        if (!result.survived) outcome = "defeat";
       } else {
-        const result = resolveEvent(party, encounter.choices, strategy.selectEventChoice(encounter.choices, state));
-        encounterResults.push(result);
-        party = result.final_state.filter((entity) => entity.is_alive);
-        if (party.length === 0) {
-          state.game_over = true;
-          wiped = true;
-        }
+        const result = resolveCombat(party, opponents(rs, enc.enemies, registry), local, opts);
+        results.push(result);
+        total += result.turns_taken;
+        party = carry(result.final_state);
+        if (!result.player_won) outcome = result.hit_turn_cap ? "timeout" : "defeat";
       }
+      state.game_over = outcome !== "victory";
+      if (!state.game_over && i === 2) conquer(state, rs, ids);
+      record({ kind: "complete" }, completion(state, party, origin, outcome));
+      state.campaign_log.push(origin + " " + outcome);
+      if (state.game_over) break;
     }
-
-    if (wiped) {
-      state.campaign_log.push("Campaign lost.");
-      break;
+    if (state.victory || state.game_over) break;
+    for (let i = 0; i < ids.length; i++) {
+      const [card, branch] = strategy.selectCardUpgrade(
+        initial.cards,
+        data.upgrade_trees,
+        state.card_upgrades_applied,
+        state,
+      )!;
+      if (!upgrades(state, data).some((u) => u.card === card && u.branch === branch))
+        throw new Error("illegal upgrade");
+      (state.card_upgrades_applied[card] ??= []).push(branch);
+      local[card] = applyCardUpgrade(local[card], branch, data.upgrade_trees);
+      history.push([card, branch]);
+      record({ kind: "upgrade", card, branch }, { tier: local[card].upgrade_tier });
     }
-    target.conquered = true;
-    state.turn_number += 1;
-    state.campaign_log.push(`Conquered ${target.region.name}!`);
-    state.resources += 50;
-    state.skip_tokens += 1;
-
-    for (const character of partyChars) {
-      const meta = target.region.meta_reward;
-      if (meta.operation === Operation.FLAT_ADD) character.base_stats[meta.stat] += meta.value;
-      else if (meta.operation === Operation.FLAT_SUB) character.base_stats[meta.stat] = Math.max(0, character.base_stats[meta.stat] - meta.value);
-      else if (meta.operation === Operation.PCT_ADD) character.base_stats[meta.stat] = Math.floor(character.base_stats[meta.stat] * (100 + meta.value) / 100);
-      else if (meta.operation === Operation.PCT_SUB) character.base_stats[meta.stat] = Math.floor(character.base_stats[meta.stat] * Math.max(0, 100 - meta.value) / 100);
-    }
-
-    for (let i = 0; i < partySize(state); i += 1) {
-      const upgrade = strategy.selectCardUpgrade(allCardIds, gameData.upgrade_trees, state.card_upgrades_applied, state);
-      if (!upgrade) continue;
-      const [cardId, branch] = upgrade;
-      state.card_upgrades_applied[cardId] = [...(state.card_upgrades_applied[cardId] ?? []), branch];
-      localCards[cardId] = applyCardUpgrade(localCards[cardId], branch, gameData.upgrade_trees);
-      state.campaign_log.push(`Applied upgrade ${branch} to ${cardId}`);
-      upgradeBranchesChosen[cardId] = branch;
-    }
-
-    const draftCandidates = Array.from({ length: 3 }, () => generateCharacter(rng, gameData.generation_bounds, gameData.flavor));
-    const drafted = strategy.selectDraftedCharacter(draftCandidates, state);
-    state.roster.push(drafted);
-    state.drafted_characters.push(drafted.id);
-    state.campaign_log.push(`Drafted: ${drafted.name}`);
-    draftedCharacterIds.push(drafted.id);
-
-    rng.shuffle(remainingWorldDeck);
-    const drawn = remainingWorldDeck.splice(0, Math.min(3, remainingWorldDeck.length));
-    for (const card of drawn) {
-      worldCardsDrawn += 1;
-      const accept = strategy.evaluateWorldCard(card, state, gameData);
+    const candidates = recruit(data, rng, state.turn_number);
+    const chosen = strategy.selectDraftedCharacter(candidates, state);
+    if (!candidates.includes(chosen)) throw new Error("invalid draft");
+    state.roster.push(chosen);
+    state.drafted_characters.push(chosen.id);
+    rng.shuffle(remaining);
+    const offers = remaining.splice(0, 3);
+    record({ kind: "draft", id: chosen.id }, { offers, remaining });
+    for (const id of offers) {
+      const w = data.world_deck.find((w) => w.id === id)!;
+      const accept =
+        !state.skip_tokens ||
+        (pending(id) ? (strategy.acceptPending ?? true) : strategy.evaluateWorldCard(w, state, data));
       if (accept) {
-        state.active_world_modifiers.push(...card.upside, ...card.downside);
-        state.campaign_log.push(`Accepted world card: ${card.name}`);
-        worldCardsAcceptedIds.push(card.id);
+        accepted.push(id);
+        if (!pending(id)) state.active_world_modifiers.push(...w.upside, ...w.downside);
       } else {
-        if (state.skip_tokens > 0) {
-          state.skip_tokens -= 1;
-          worldCardsSkipped += 1;
-          state.campaign_log.push(`Skipped world card: ${card.name}`);
-          worldCardsSkippedIds.push(card.id);
-        } else {
-          state.active_world_modifiers.push(...card.upside, ...card.downside);
-          state.campaign_log.push(`Forced to accept world card: ${card.name}`);
-          worldCardsAcceptedIds.push(card.id);
-        }
+        skipped.push(id);
+        state.skip_tokens--;
       }
+      state.campaign_log.push(id + (pending(id) ? " pending, no effects" : ""));
+      record({ kind: "world", id, accept }, { pending: pending(id) });
     }
+    record({ kind: "route" });
   }
-
   return {
     seed,
     victory: state.victory,
-    regions_cleared: conqueredCount(state),
-    total_turns: totalTurns,
+    regions_cleared: state.turn_number,
+    total_turns: total,
     final_roster: state.roster,
-    world_cards_drawn: worldCardsDrawn,
-    world_cards_skipped: worldCardsSkipped,
-    resources_spent_on_research: resourcesSpent,
+    world_cards_drawn: accepted.length + skipped.length,
+    world_cards_skipped: skipped.length,
+    resources_spent_on_research: spent,
     campaign_log: state.campaign_log,
-    encounter_results: encounterResults,
-    world_cards_accepted_ids: worldCardsAcceptedIds,
-    world_cards_skipped_ids: worldCardsSkippedIds,
-    upgrade_branches_chosen: upgradeBranchesChosen,
-    region_order: regionOrder,
-    region_difficulties: regionDifficulties,
-    starting_roster_ids: startingRosterIds,
-    drafted_character_ids: draftedCharacterIds,
-    card_pool_ids: allCardIds
+    encounter_results: results,
+    world_cards_accepted_ids: accepted,
+    world_cards_skipped_ids: skipped,
+    upgrade_history: history,
+    upgrade_branches_chosen: Object.fromEntries(history),
+    region_order: order,
+    region_difficulties: Object.fromEntries(
+      state.region_states.map((rs) => [rs.region.id, rs.assigned_difficulty]),
+    ),
+    starting_roster_ids: initial.starters,
+    drafted_character_ids: state.drafted_characters,
+    card_pool_ids: initial.cards,
   };
 }

@@ -1,6 +1,14 @@
-import { applyStacking } from "./stats";
-import { getCurrentStat } from "./turnOrder";
-import { Operation, STAT_SCALE, Stat, type Card, type CombatEntity, type EventChoice, type Modifier } from "./types";
+import { grant, hpEvent } from "./actions";
+import { getCurrentStat, replaceModifiers } from "./turnOrder";
+import {
+  Operation,
+  STAT_SCALE,
+  Stat,
+  type Card,
+  type CombatEntity,
+  type EventChoice,
+  type Modifier,
+} from "./types";
 import type { SeededRng } from "./rng";
 import type { PlayerStrategy, StrategyCampaignState } from "./strategies";
 import { CombatStepper, type Decision, type StepEvent } from "./combatStepper";
@@ -53,97 +61,208 @@ export interface BattleOptions {
   player_strategy?: PlayerStrategy;
   strategy_state?: StrategyCampaignState;
   rng?: SeededRng;
-  enemyCards?: Record<string,Card>;
-  observe?: (battle:CombatStepper, cmd:Decision, events:StepEvent[])=>void;
+  enemyCards?: Record<string, Card>;
+  choosePlay?: (legal: Decision[]) => Decision | undefined;
+  observe?: (battle: CombatStepper, cmd: Decision, events: StepEvent[]) => void;
 }
 
-export function resolveCombat(party:CombatEntity[], enemies:CombatEntity[], cards:Record<string,Card>={}, options:BattleOptions={}):CombatResult {
-  return runBattle(new CombatStepper(party,enemies,cards,options),options);
+export function resolveCombat(
+  party: CombatEntity[],
+  enemies: CombatEntity[],
+  cards: Record<string, Card> = {},
+  options: BattleOptions = {},
+): CombatResult {
+  return runBattle(new CombatStepper(party, enemies, cards, options), options);
 }
 
-export function runBattle(battle:CombatStepper,options:BattleOptions={}):CombatResult {
-  const initial=battle.snapshot().entities;
-  const counters=():Record<string,number>=>Object.fromEntries(initial.map(e=>[e.id,0]));
-  const turns=counters(),dealt=counters(),taken=counters(),healed=counters();
-  const plays:CardPlayRecord[]=[],logs:string[]=[];
-  const heroes=new Set(initial.filter(e=>e.is_player).map(e=>e.id));
+export function runBattle(battle: CombatStepper, options: BattleOptions = {}): CombatResult {
+  const initial = battle.snapshot().entities;
+  const counters = (): Record<string, number> => Object.fromEntries(initial.map((e) => [e.id, 0]));
+  const turns = counters(),
+    dealt = counters(),
+    taken = counters(),
+    healed = counters();
+  const plays: CardPlayRecord[] = [],
+    logs: string[] = [];
+  const heroes = new Set(initial.filter((e) => e.is_player).map((e) => e.id));
   while (!battle.outcome) {
-    const cmd=battle.recommend(options.player_strategy)!;
-    const result=heroes.has(battle.currentActor??"") ?
-      cmd.kind==="play"?battle.playCard(battle.capture(cmd.slot),cmd.target):battle.endTurn(battle.capture()) : battle.advance();
+    const scripted = heroes.has(battle.currentActor ?? "") ? options.choosePlay?.(battle.legal()) : undefined;
+    if (
+      scripted &&
+      !battle
+        .legal()
+        .some(
+          (c) =>
+            c.kind === scripted.kind &&
+            (c.kind !== "play" ||
+              (scripted.kind === "play" &&
+                c.copy === scripted.copy &&
+                c.slot === scripted.slot &&
+                c.target === scripted.target)),
+        )
+    )
+      throw new Error("illegal replay input");
+    const cmd = scripted ?? battle.recommend(options.player_strategy)!;
+    const result = heroes.has(battle.currentActor ?? "")
+      ? cmd.kind === "play"
+        ? battle.playCard(battle.capture(cmd.slot), cmd.target)
+        : battle.endTurn(battle.capture())
+      : battle.advance();
     if (!result.ok) throw new Error(result.reason);
-    options.observe?.(battle,cmd,result.events);
-    let payment,damage=0,healing=0;
+    options.observe?.(battle, cmd, result.events);
+    let payment,
+      damage = 0,
+      healing = 0;
     for (const ev of result.events) {
-      if (ev.type==="turn") turns[ev.id]++;
-      if (ev.type==="payment") payment=ev;
+      if (ev.type === "turn" && ev.id in turns) turns[ev.id]++;
+      if (ev.type === "payment") payment = ev;
       if ("damageDisplay" in ev) {
-        taken[ev.id]+=ev.damageDisplay;
-        damage+=ev.damageDisplay;
-        healing+=ev.healingDisplay;
+        taken[ev.id] += ev.damageDisplay;
+        damage += ev.damageDisplay;
+        healing += ev.healingDisplay;
       }
-      if (["death","outcome","payment"].includes(ev.type)) logs.push(JSON.stringify(ev));
+      if (["death", "outcome", "payment"].includes(ev.type)) logs.push(JSON.stringify(ev));
     }
     if (payment) {
-      dealt[payment.id]+=damage;
-      healed[payment.id]+=healing;
-      plays.push({turn_number:battle.turn,caster_id:payment.id,card_id:payment.card,energy_cost:payment.costDisplay,
-        targets:payment.target?[payment.target]:[],damage_total:damage,healing_total:healing});
+      dealt[payment.id] += damage;
+      healed[payment.id] += healing;
+      plays.push({
+        turn_number: battle.turn,
+        caster_id: payment.id,
+        card_id: payment.card,
+        energy_cost: payment.costDisplay,
+        targets: payment.target ? [payment.target] : [],
+        damage_total: damage,
+        healing_total: healing,
+      });
     }
   }
-  const actors=battle.snapshot().entities;
-  const foes=actors.filter(e=>!e.is_player),total=foes.reduce((n,e)=>n+turns[e.id],0);
-  return {player_won:battle.outcome==="victory",turns_taken:battle.turn,combat_log:logs,final_state:actors,
-    survivors:actors.filter(e=>e.is_player&&e.is_alive).map(e=>e.id),card_plays:plays,entity_turns:turns,
-    damage_dealt:dealt,damage_taken:taken,healing_done:healed,hit_turn_cap:battle.outcome==="timeout",
-    final_hp:Object.fromEntries(actors.map(e=>[e.id,Math.floor(getCurrentStat(e,Stat.HP)/STAT_SCALE)])),
-    speed_action_ratios:Object.fromEntries([...heroes].map(id=>[id,total?turns[id]*foes.length/total:0]))};
+  const actors = battle.snapshot().entities;
+  const foes = actors.filter((e) => !e.is_player),
+    total = foes.reduce((n, e) => n + turns[e.id], 0);
+  return {
+    player_won: battle.outcome === "victory",
+    turns_taken: battle.turn,
+    combat_log: logs,
+    final_state: actors,
+    survivors: actors.filter((e) => e.is_player && e.is_alive).map((e) => e.id),
+    card_plays: plays,
+    entity_turns: turns,
+    damage_dealt: dealt,
+    damage_taken: taken,
+    healing_done: healed,
+    hit_turn_cap: battle.outcome === "timeout",
+    final_hp: Object.fromEntries(
+      actors.map((e) => [e.id, Math.floor(getCurrentStat(e, Stat.HP) / STAT_SCALE)]),
+    ),
+    speed_action_ratios: Object.fromEntries(
+      [...heroes].map((id) => [id, total ? (turns[id] * foes.length) / total : 0]),
+    ),
+  };
+}
+
+export function carry(entities: CombatEntity[]) {
+  const party = structuredClone(entities.filter((e) => e.is_player));
+  for (const e of party) {
+    replaceModifiers(
+      e,
+      e.active_modifiers.filter((m) => m.scope !== "combat" && m.scope !== "hazard"),
+    );
+    e.current_energy = e.ct = 0;
+    e.hand = [];
+    e.hand_slots = [];
+    e.draw_pile = [];
+    e.discard_pile = [];
+  }
+  return party;
 }
 
 export function resolveHazard(
   party: CombatEntity[],
-  hazardModifiers: Modifier[],
-  hazardDuration: number,
-  regionModifiers: Modifier[] = [],
-  worldModifiers: Modifier[] = []
+  terms: Modifier[],
+  remaining: number,
+  region_modifiers: Modifier[] = [],
+  cards: Record<string, Card> = {},
+  options: BattleOptions = {},
 ): HazardResult {
-  const logs: string[] = [];
-  const damageTaken = Object.fromEntries(party.map((entity) => [entity.id, 0]));
-  for (const mod of [...regionModifiers, ...worldModifiers]) {
-    for (const entity of party) entity.active_modifiers = applyStacking([...entity.active_modifiers, mod]);
-  }
-  for (let turn = 0; turn < hazardDuration; turn += 1) {
-    for (const entity of party) {
-      if (!entity.is_alive) continue;
-      for (const mod of hazardModifiers) {
-        if (mod.stat === Stat.HP && mod.operation === Operation.FLAT_SUB) {
-          const damage = Math.max(0, mod.value - getCurrentStat(entity, Stat.Defense));
-          entity.base_stats[Stat.HP] -= damage;
-          damageTaken[entity.id] += damage;
-          if (entity.base_stats[Stat.HP] <= 0) {
-            entity.is_alive = false;
-            logs.push(`${entity.name} died to hazard`);
-          }
-        }
-      }
-    }
-  }
-  return { survived: party.some((entity) => entity.is_alive), damage_taken: damageTaken, combat_log: logs, final_state: party };
+  const battle = new CombatStepper(party, [], cards, {
+    ...options,
+    region_modifiers,
+    environment: { id: "environment", terms, remaining, ct: 0 },
+  });
+  const damage: Record<string, number> = Object.fromEntries(party.map((e) => [e.id, 0]));
+  const result = runBattle(battle, {
+    ...options,
+    observe: (b, c, events) => {
+      for (const ev of events) if ("damageRaw" in ev) damage[ev.id] += ev.damageRaw;
+      options.observe?.(b, c, events);
+    },
+  });
+  return {
+    survived: result.player_won,
+    damage_taken: damage,
+    combat_log: result.combat_log,
+    final_state: carry(result.final_state),
+  };
 }
 
-export function resolveEvent(party: CombatEntity[], choices: EventChoice[], choiceIndex: number): EventResult {
-  if (choiceIndex < 0 || choiceIndex >= choices.length) {
-    throw new Error(`Invalid choice index ${choiceIndex} for event with ${choices.length} choices`);
-  }
-  const choice = choices[choiceIndex];
-  for (const mod of choice.effects) {
-    for (const entity of party) entity.active_modifiers = applyStacking([...entity.active_modifiers, mod]);
-  }
-  for (const mod of choice.cost) {
-    for (const entity of party) {
-      if (mod.stat === Stat.HP && mod.operation === Operation.FLAT_SUB) entity.base_stats[Stat.HP] -= mod.value;
-      else entity.active_modifiers = applyStacking([...entity.active_modifiers, mod]);
+export function previewEvent(payer: CombatEntity, choice: EventChoice, origin = "event") {
+  if (!payer.is_alive) return null;
+  const e = structuredClone(payer);
+  const events: StepEvent[] = [];
+  for (const [side, terms] of [
+    ["cost", choice.cost],
+    ["reward", choice.effects],
+  ] as const) {
+    const mods = [...e.active_modifiers];
+    let price = 0;
+    terms.forEach((m, i) => {
+      if (side === "cost" && m.stat === Stat.HP && m.operation === Operation.FLAT_SUB) price += m.value;
+      else
+        events.push({
+          type: "grant",
+          id: e.id,
+          term: grant(e, mods, m, "event", origin + "-" + side, i, e.id),
+        });
+    });
+    replaceModifiers(e, mods);
+    if (price) {
+      hpEvent(e, -price, events, "hp", origin);
+      if (!e.is_alive) return null;
     }
   }
-  return { choice_index: choiceIndex, effects_applied: choice.effects, costs_applied: choice.cost, combat_log: [`Event choice ${choiceIndex} applied: ${choice.description}`], final_state: party };
+  return { payer: e, events, terms: structuredClone(choice) };
+}
+export interface EventPick {
+  choice: number;
+  payer: string | null;
+}
+export function eventOptions(party: CombatEntity[], choices: EventChoice[]): EventPick[] {
+  const options = choices.flatMap((c, choice) =>
+    party.flatMap((e) => (previewEvent(e, c) ? [{ choice, payer: e.id }] : [])),
+  );
+  return options.length ? options : [{ choice: -1, payer: null }];
+}
+
+export function resolveEvent(
+  party: CombatEntity[],
+  choices: EventChoice[],
+  choice: number,
+  payer: string | null,
+  origin = "event",
+): EventResult & { events: StepEvent[] } {
+  if (!eventOptions(party, choices).some((p) => p.choice === choice && p.payer === payer))
+    throw new Error("invalid event decision");
+  const after = structuredClone(party);
+  const index = party.findIndex((e) => e.id === payer);
+  const result = choice === -1 ? null : previewEvent(party[index], choices[choice], origin);
+  if (result) after[index] = result.payer;
+  return {
+    choice_index: choice,
+    effects_applied: choices[choice]?.effects ?? [],
+    costs_applied: choices[choice]?.cost ?? [],
+    combat_log: [`Event choice ${choice} paid by ${payer}`],
+    final_state: after,
+    events: result?.events ?? [],
+  };
 }

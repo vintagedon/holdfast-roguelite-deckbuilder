@@ -9,8 +9,9 @@ from engine.turn_order import (
     replace_modifiers,
 )
 from models.card import Card
-from models.enums import Operation as Op, Stat, Target
-from models.modifier import Modifier, STAT_SCALE
+from models.enums import Operation as Op
+from models.enums import Stat, Target
+from models.modifier import STAT_SCALE, Modifier
 
 
 class Grant(Modifier):

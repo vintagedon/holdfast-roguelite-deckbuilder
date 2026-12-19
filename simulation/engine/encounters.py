@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import random as _random_module
+from copy import deepcopy
 from dataclasses import dataclass, field
 
-from models.modifier import Modifier, STAT_SCALE
-from models.enums import Stat, Operation, Target
-from models.card import Card
-from models.campaign import EventChoice
-from engine.turn_order import CombatEntity, get_current_stat
-from engine.actions import play_card, scoped
-from engine.battle import Battle, COMBAT_TURN_CAP
-from engine.stats import apply_stacking
+from engine.actions import grant, hp_event, scoped
+from engine.actions import play_card as play_card
+from engine.battle import COMBAT_TURN_CAP as COMBAT_TURN_CAP
+from engine.battle import Battle, Environment
+from engine.turn_order import CombatEntity, get_current_stat, replace_modifiers
+from models.enums import Operation, Stat
+from models.modifier import STAT_SCALE, Modifier
 
 
 @dataclass
@@ -106,7 +106,7 @@ def run_battle(battle, strategy=None, observe=None):
         damage = healing = 0
         for ev in events:
             kind = ev["type"]
-            if kind == "turn":
+            if kind == "turn" and ev["id"] in turns:
                 turns[ev["id"]] += 1
             if kind == "payment":
                 payment = ev
@@ -154,83 +154,107 @@ def run_battle(battle, strategy=None, observe=None):
     )
 
 
+def carry(entities):
+    """Remove fight-local grants together before measuring carried wounds."""
+    party = []
+    for e in deepcopy(entities):
+        if e.is_player:
+            replace_modifiers(
+                e,
+                [
+                    m
+                    for m in e.active_modifiers
+                    if getattr(m, "scope", None) not in ("combat", "hazard")
+                ],
+            )
+            e.current_energy = e.ct = 0
+            e.hand, e.hand_slots, e.draw_pile, e.discard_pile = [], [], [], []
+            party.append(e)
+    return party
+
+
 def resolve_hazard(
-    party: list[CombatEntity],
-    hazard_modifiers: list[Modifier],
-    hazard_duration: int,
-    region_modifiers: list[Modifier] | None = None,
-    world_modifiers: list[Modifier] | None = None,
-) -> HazardResult:
-    """Execute a hazard encounter."""
-    logs = []
-    damage_taken: dict[str, int] = {e.id: 0 for e in party}
-
-    # Apply region/world modifiers
-    for mod in (region_modifiers or []) + (world_modifiers or []):
-        for e in party:
-            e.active_modifiers = apply_stacking(e.active_modifiers + [mod])
-
-    # Apply hazard for duration turns
-    for turn in range(hazard_duration):
-        for e in party:
-            if not e.is_alive:
-                continue
-            for mod in hazard_modifiers:
-                if mod.stat == Stat.HP and mod.operation == Operation.FLAT_SUB:
-                    defense = get_current_stat(e, Stat.Defense)
-                    damage = max(0, mod.value - defense)
-                    e.base_stats[Stat.HP] -= damage
-                    damage_taken[e.id] += damage
-                    if e.base_stats[Stat.HP] <= 0:
-                        e.is_alive = False
-                        logs.append(f"{e.name} died to hazard")
-
-    survived = any(e.is_alive for e in party)
-    return HazardResult(
-        survived=survived,
-        damage_taken=damage_taken,
-        combat_log=logs,
-        final_state=party,
+    party,
+    hazard_modifiers,
+    hazard_duration,
+    region_modifiers=None,
+    world_modifiers=None,
+    cards_by_id=None,
+    rng=None,
+    strategy=None,
+    observe=None,
+):
+    if region_modifiers:
+        scoped(party, region_modifiers, "region", "terrain")
+    if world_modifiers:
+        scoped(party, world_modifiers, "world", "deck")
+    battle = Battle(
+        party,
+        [],
+        cards_by_id or {},
+        rng or _random_module.Random(0),
+        environment=Environment(hazard_modifiers, hazard_duration),
     )
+    damage = {e.id: 0 for e in party}
+
+    def record(battle, cmd, events):
+        for ev in events:
+            if ev["type"] in ("tick", "pulse", "hp"):
+                damage[ev["id"]] += ev["damageRaw"]
+        if observe:
+            observe(battle, cmd, events)
+
+    result = run_battle(battle, strategy, record)
+    return HazardResult(result.player_won, damage, result.combat_log, carry(party))
 
 
-def resolve_event(
-    party: list[CombatEntity],
-    choices: list[EventChoice],
-    choice_index: int,
-    region_modifiers: list[Modifier] | None = None,
-    world_modifiers: list[Modifier] | None = None,
-) -> EventResult:
-    """Execute an event encounter."""
-    logs = []
+def preview_event(payer, choice, origin="event"):
+    if not payer.is_alive:
+        return None
+    e = deepcopy(payer)
+    events = []
+    for side, terms in [("cost", choice.cost), ("reward", choice.effects)]:
+        mods = list(e.active_modifiers)
+        price = 0
+        for i, m in enumerate(terms):
+            if (
+                side == "cost"
+                and m.stat == Stat.HP
+                and m.operation == Operation.FLAT_SUB
+            ):
+                price += m.value
+            else:
+                term = grant(e, mods, m, "event", origin + "-" + side, i, e.id)
+                events.append(dict(type="grant", id=e.id, term=term.model_dump()))
+        replace_modifiers(e, mods)
+        if price:
+            hp_event(e, -price, events, "hp", origin)
+            if not e.is_alive:
+                return None
+    return e, events
+
+
+def event_options(party, choices):
+    return [
+        (i, e.id) for i, c in enumerate(choices) for e in party if preview_event(e, c)
+    ] or [(-1, None)]
+
+
+def resolve_event(party, choices, choice_index, payer_id=None, origin="event"):
+    if payer_id is None and len(party) == 1 and choice_index != -1:
+        payer_id = party[0].id
+    if (choice_index, payer_id) not in event_options(party, choices):
+        raise ValueError("invalid event decision")
+    if choice_index == -1:
+        return EventResult(-1, [], [], ["Left event"], party)
+    payer = next(e for e in party if e.id == payer_id)
     choice = choices[choice_index]
-
-    effects_applied = []
-    costs_applied = []
-
-    # Apply choice effects to party
-    for mod in choice.effects:
-        for e in party:
-            e.active_modifiers = apply_stacking(e.active_modifiers + [mod])
-        effects_applied.append(mod)
-
-    # Apply costs to party
-    for mod in choice.cost:
-        if mod.stat == Stat.HP and mod.operation == Operation.FLAT_SUB:
-            # Event costs bypass Defense intentionally — narrative events are not combat
-            for e in party:
-                e.base_stats[Stat.HP] -= mod.value
-        else:
-            for e in party:
-                e.active_modifiers = apply_stacking(e.active_modifiers + [mod])
-        costs_applied.append(mod)
-
-    logs.append(f"Event choice {choice_index} applied: {choice.description}")
-
+    after, events = preview_event(payer, choice, origin)
+    payer.__dict__.update(vars(after))
     return EventResult(
-        choice_index=choice_index,
-        effects_applied=effects_applied,
-        costs_applied=costs_applied,
-        combat_log=logs,
-        final_state=party,
+        choice_index,
+        choice.effects,
+        choice.cost,
+        [f"Event choice {choice_index} paid by {payer.id}"],
+        party,
     )

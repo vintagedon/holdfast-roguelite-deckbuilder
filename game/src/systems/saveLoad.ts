@@ -1,7 +1,7 @@
 import type { GameData } from "../sim/types";
 import { CampaignStepper } from "../sim/campaignStepper";
 
-const SAVE_KEY = "holdfast_save";
+const SAVE_KEY = "holdfast_save_v2";
 
 export function saveCampaign(stepper: CampaignStepper): void {
   localStorage.setItem(SAVE_KEY, JSON.stringify(stepper.toJSON()));
@@ -9,7 +9,10 @@ export function saveCampaign(stepper: CampaignStepper): void {
 
 export function loadCampaign(gameData: GameData): CampaignStepper | null {
   const raw = localStorage.getItem(SAVE_KEY);
-  if (!raw) return null;
+  if (raw === null) {
+    if (localStorage.getItem("holdfast_save") !== null) throw new Error("Unsupported legacy save. Original preserved.");
+    return null;
+  }
   return CampaignStepper.fromJSON(JSON.parse(raw), gameData);
 }
 

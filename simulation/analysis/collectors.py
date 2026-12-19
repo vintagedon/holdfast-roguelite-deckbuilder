@@ -201,7 +201,7 @@ def collect_upgrade_stats(result: MonteCarloResult) -> dict[str, UpgradeAnalysis
 
     for seed, strats in result.per_seed_results.items():
         for strategy_name, cr in strats.items():
-            for card_id, branch in cr.upgrade_branches_chosen.items():
+            for card_id, branch in (getattr(cr, "upgrade_history", None) or cr.upgrade_branches_chosen.items()):
                 if card_id not in branch_picks:
                     branch_picks[card_id] = {}
                     branch_wins[card_id] = {}

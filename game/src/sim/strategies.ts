@@ -7,6 +7,7 @@ export interface StrategyCampaignState extends CampaignState {
 }
 
 export interface PlayerStrategy {
+  acceptPending?:boolean;
   selectRegion(state: StrategyCampaignState, gameData: GameData): RegionState;
   selectParty(state: StrategyCampaignState, gameData: GameData, region: RegionState): Character[];
   selectCard(caster: CombatEntity, availableCards: Card[], allies: CombatEntity[], enemies: CombatEntity[]): [Card, CombatEntity[]] | null;

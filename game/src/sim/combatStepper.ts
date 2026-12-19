@@ -1,230 +1,340 @@
-import { expire, playCard, scoped, start, targets, type StepEvent } from "./actions";
+import { hpEvent, grant, expire, playCard, scoped, start, targets, type StepEvent } from "./actions";
 import { propose } from "./policy";
 import { SeededRng, type RngState } from "./rng";
 import type { PlayerStrategy } from "./strategies";
-import { costRaw, discardHand, drawCards, initializeDeck, tickUntilNextTurn } from "./turnOrder";
-import { COMBAT_TURN_CAP, HAND_SIZE, type Card, type CombatEntity as Entity, type Modifier } from "./types";
+import {
+  type Environment,
+  getCurrentStat,
+  replaceModifiers,
+  costRaw,
+  discardHand,
+  drawCards,
+  initializeDeck,
+  tickUntilNextTurn,
+} from "./turnOrder";
+import {
+  Stat,
+  Operation,
+  COMBAT_TURN_CAP,
+  HAND_SIZE,
+  type Card,
+  type CombatEntity as Entity,
+  type Modifier,
+} from "./types";
 
 export type { StepEvent };
-export type Play = {kind:"play";slot:number;copy:string;target:string|null};
-export type Decision = Play | {kind:"advance"} | {kind:"end"};
-export type Token = Readonly<{encounter:string;revision:number;actor:string|null;slot?:number;copy?:string}>;
-export type Rejection = "missing"|"foreign"|"stale"|"phase"|"range"|"unaffordable"|"target"|"dead"|"selection"|"terminal";
-export type Receipt = {ok:false;reason:Rejection;events:[]} | {ok:true;events:StepEvent[]};
-export const reject = (reason:Rejection):Receipt=>({ok:false,reason,events:[]});
-export type Outcome = "victory"|"defeat"|"timeout";
-type Cards=Record<string,Card>;
+export type Play = { kind: "play"; slot: number; copy: string; target: string | null };
+export type Decision = Play | { kind: "advance" } | { kind: "end" };
+export type Token = Readonly<{
+  encounter: string;
+  revision: number;
+  actor: string | null;
+  slot?: number;
+  copy?: string;
+}>;
+export type Rejection =
+  | "missing"
+  | "foreign"
+  | "stale"
+  | "phase"
+  | "range"
+  | "unaffordable"
+  | "target"
+  | "dead"
+  | "selection"
+  | "terminal";
+export type Receipt = { ok: false; reason: Rejection; events: [] } | { ok: true; events: StepEvent[] };
+export const reject = (reason: Rejection): Receipt => ({ ok: false, reason, events: [] });
+export type Outcome = "victory" | "defeat" | "timeout";
+type Cards = Record<string, Card>;
 export interface CombatStepperState {
-  encounter:string;
-  revision:number;
-  turn:number;
-  entities:Entity[];
-  actor:string|null;
-  outcome:Outcome|null;
-  cutoff:number;
-  selected:Token|null;
-  rng:RngState;
-  invalid:number;
+  encounter: string;
+  revision: number;
+  turn: number;
+  entities: Entity[];
+  actor: string | null;
+  outcome: Outcome | null;
+  cutoff: number;
+  selected: Token | null;
+  rng: RngState;
+  invalid: number;
+  environment: Environment | null;
 }
 
 interface Options {
-  seed?:number;
-  encounter?:string;
-  rng?:SeededRng;
-  enemyCards?:Cards;
-  region_modifiers?:Modifier[];
-  world_modifiers?:Modifier[];
+  environment?: Environment;
+  seed?: number;
+  encounter?: string;
+  rng?: SeededRng;
+  enemyCards?: Cards;
+  region_modifiers?: Modifier[];
+  world_modifiers?: Modifier[];
 }
 
 export class CombatStepper {
-  private s:Omit<CombatStepperState,"rng">;
-  private rng:SeededRng;
-  private enemyCards:Cards;
-  private issued=new WeakSet<Token>();
+  private s: Omit<CombatStepperState, "rng">;
+  private rng: SeededRng;
+  private enemyCards: Cards;
+  private issued = new WeakSet<Token>();
 
-  constructor(party:Entity[], enemies:Entity[], private cards:Cards, opts:Options={}) {
-    this.rng=opts.rng??new SeededRng(opts.seed??0);
-    this.enemyCards=opts.enemyCards??cards;
-    const entities=structuredClone([...party,...enemies]);
-    if (new Set(entities.map(e=>e.id)).size!==entities.length) throw new Error("duplicate actor");
-    this.s={encounter:opts.encounter??"battle",revision:0,turn:0,entities,actor:null,outcome:null,cutoff:0,selected:null,invalid:0};
-    if (opts.region_modifiers) scoped(entities,opts.region_modifiers,"region","terrain");
-    if (opts.world_modifiers) scoped(entities,opts.world_modifiers,"world","deck");
+  constructor(
+    party: Entity[],
+    enemies: Entity[],
+    private cards: Cards,
+    opts: Options = {},
+  ) {
+    this.rng = opts.rng ?? new SeededRng(opts.seed ?? 0);
+    this.enemyCards = opts.enemyCards ?? cards;
+    const entities = structuredClone([...party, ...enemies]);
+    if (new Set(entities.map((e) => e.id)).size !== entities.length) throw new Error("duplicate actor");
+    this.s = {
+      encounter: opts.encounter ?? "battle",
+      revision: 0,
+      turn: 0,
+      entities,
+      actor: null,
+      outcome: null,
+      cutoff: 0,
+      selected: null,
+      invalid: 0,
+      environment: structuredClone(opts.environment ?? null),
+    };
+    if (opts.region_modifiers) scoped(entities, opts.region_modifiers, "region", "terrain");
+    if (opts.world_modifiers) scoped(entities, opts.world_modifiers, "world", "deck");
     for (const e of entities) {
-      e.ct=e.current_energy=0;
-      e.hand_slots=[];
-      initializeDeck(e,e.is_alive?(e.is_player?cards:this.enemyCards):{},this.rng,true);
+      e.ct = e.current_energy = 0;
+      e.hand_slots = [];
+      initializeDeck(e, e.is_alive ? (e.is_player ? cards : this.enemyCards) : {}, this.rng, true);
     }
   }
 
-  get encounterId(){return this.s.encounter;}
-  get revision(){return this.s.revision;}
-  get outcome(){return this.s.outcome;}
-  get turn(){return this.s.turn;}
-  get currentActor(){return this.s.actor;}
-  get selection(){return this.s.selected;}
-  get invalidProposals(){return this.s.invalid;}
-  private get actor(){return this.s.entities.find(e=>e.id===this.s.actor);}
-  private card(copy:string){return (this.actor!.is_player?this.cards:this.enemyCards)[copy.split("#")[0]];}
+  get encounterId() {
+    return this.s.encounter;
+  }
+  get revision() {
+    return this.s.revision;
+  }
+  get outcome() {
+    return this.s.outcome;
+  }
+  get turn() {
+    return this.s.turn;
+  }
+  get currentActor() {
+    return this.s.actor;
+  }
+  get selection() {
+    return this.s.selected;
+  }
+  get invalidProposals() {
+    return this.s.invalid;
+  }
+  private get actor() {
+    return this.s.entities.find((e) => e.id === this.s.actor);
+  }
+  private card(copy: string) {
+    return (this.actor!.is_player ? this.cards : this.enemyCards)[copy.split("#")[0]];
+  }
 
-  snapshot(){return structuredClone(this.s);}
-  toJSON():CombatStepperState{return {...this.snapshot(),rng:this.rng.getState()};}
-  static fromJSON(data:CombatStepperState,cards:Cards,enemyCards=cards,rng?:SeededRng) {
-    const step=new CombatStepper([],[],cards,{enemyCards,rng});
-    const {rng:state,...s}=structuredClone(data);
-    step.s=s;
+  snapshot() {
+    return structuredClone(this.s);
+  }
+  toJSON(): CombatStepperState {
+    return { ...this.snapshot(), rng: this.rng.getState() };
+  }
+  static fromJSON(data: CombatStepperState, cards: Cards, enemyCards = cards, rng?: SeededRng) {
+    const step = new CombatStepper([], [], cards, { enemyCards, rng });
+    const { rng: state, ...s } = structuredClone(data);
+    step.s = s;
     step.rng.setState(state);
-    if (s.selected) s.selected=step.capture(s.selected.slot);
+    if (s.selected) s.selected = step.capture(s.selected.slot);
     return step;
   }
 
-  capture(slot?:number):Token {
-    const actor=this.actor;
-    const copy=actor?.hand[actor.hand_slots!.indexOf(slot??-1)];
-    const token=Object.freeze({encounter:this.encounterId,revision:this.revision,actor:this.currentActor,
-      ...(slot===undefined?{}:{slot,copy})});
+  capture(slot?: number): Token {
+    const actor = this.actor;
+    const copy = actor?.hand[actor.hand_slots!.indexOf(slot ?? -1)];
+    const token = Object.freeze({
+      encounter: this.encounterId,
+      revision: this.revision,
+      actor: this.currentActor,
+      ...(slot === undefined ? {} : { slot, copy }),
+    });
     this.issued.add(token);
     return token;
   }
-  private validate(token:Token|undefined,play=false):Rejection|null {
+  private validate(token: Token | undefined, play = false): Rejection | null {
     if (!token) return "missing";
     if (!this.issued.has(token)) return "foreign";
-    if (token.revision!==this.revision || token.actor!==this.currentActor) return "stale";
+    if (token.revision !== this.revision || token.actor !== this.currentActor) return "stale";
     if (this.outcome) return "terminal";
-    const e=this.actor;
+    const e = this.actor;
     if (!e?.is_player) return "phase";
     if (!e.is_alive) return "dead";
-    if (!play) return token.slot===undefined?null:"range";
+    if (!play) return token.slot === undefined ? null : "range";
     if (!token.copy) return "range";
-    if (costRaw(this.card(token.copy))>e.current_energy) return "unaffordable";
+    if (costRaw(this.card(token.copy)) > e.current_energy) return "unaffordable";
     return null;
   }
-  legal():Decision[] {
-    const e=this.actor;
+  legal(): Decision[] {
+    const e = this.actor;
     if (this.outcome) return [];
-    if (!e) return [{kind:"advance"}];
-    const plays:Play[]=e.hand.flatMap((copy,i)=>targets(this.card(copy),e,this.s.entities).map(t=>({
-      kind:"play" as const,slot:e.hand_slots![i],copy,target:t?.id??null
-    })));
-    return [...plays,{kind:"end"}];
+    if (!e) return [{ kind: "advance" }];
+    const plays: Play[] = e.hand.flatMap((copy, i) =>
+      targets(this.card(copy), e, this.s.entities).map((t) => ({
+        kind: "play" as const,
+        slot: e.hand_slots![i],
+        copy,
+        target: t?.id ?? null,
+      })),
+    );
+    return [...plays, { kind: "end" }];
   }
-  getLegalTargets(token?:Token):(string|null)[] {
-    if (this.validate(token,true)) return [];
-    return this.legal().flatMap(p=>p.kind==="play" && p.copy===token!.copy?[p.target]:[]);
+  getLegalTargets(token?: Token): (string | null)[] {
+    if (this.validate(token, true)) return [];
+    return this.legal().flatMap((p) => (p.kind === "play" && p.copy === token!.copy ? [p.target] : []));
   }
-  selectCard(token?:Token):Receipt {
-    const reason=this.validate(token,true);
+  selectCard(token?: Token): Receipt {
+    const reason = this.validate(token, true);
     if (reason) return reject(reason);
     if (!this.getLegalTargets(token).length) return reject("target");
-    this.s.selected=token!;
-    return {ok:true,events:[]};
+    this.s.selected = token!;
+    return { ok: true, events: [] };
   }
-  cancelSelection(){this.s.selected=null;}
-  playCard(token?:Token,target:string|null=null):Receipt {
-    const reason=this.validate(token,true);
+  cancelSelection() {
+    this.s.selected = null;
+  }
+  playCard(token?: Token, target: string | null = null): Receipt {
+    const reason = this.validate(token, true);
     if (reason) return reject(reason);
-    if (this.selection && token!==this.selection) return reject("selection");
-    if (target && this.s.entities.some(e=>e.id===target&&!e.is_alive)) return reject("dead");
+    if (this.selection && token !== this.selection) return reject("selection");
+    if (target && this.s.entities.some((e) => e.id === target && !e.is_alive)) return reject("dead");
     if (!this.getLegalTargets(token).includes(target)) return reject("target");
-    return this.commit({kind:"play",slot:token!.slot!,copy:token!.copy!,target});
+    return this.commit({ kind: "play", slot: token!.slot!, copy: token!.copy!, target });
   }
-  previewPlay(token?:Token,target:string|null=null):Receipt {
-    const reason=this.validate(token,true);
-    if(reason) return reject(reason);
-    if (this.selection && token!==this.selection) return reject("selection");
-    const clone=CombatStepper.fromJSON(this.toJSON(),this.cards,this.enemyCards);
-    return clone.playCard(clone.selection??clone.capture(token!.slot),target);
+  previewPlay(token?: Token, target: string | null = null): Receipt {
+    const reason = this.validate(token, true);
+    if (reason) return reject(reason);
+    if (this.selection && token !== this.selection) return reject("selection");
+    const clone = CombatStepper.fromJSON(this.toJSON(), this.cards, this.enemyCards);
+    return clone.playCard(clone.selection ?? clone.capture(token!.slot), target);
   }
-  endTurn(token?:Token):Receipt {
-    const reason=this.validate(token);
-    return reason?reject(reason):this.commit({kind:"end"});
+  endTurn(token?: Token): Receipt {
+    const reason = this.validate(token);
+    return reason ? reject(reason) : this.commit({ kind: "end" });
   }
-  advance():Receipt {
+  advance(): Receipt {
     if (this.outcome) return reject("terminal");
     if (this.actor?.is_player) return reject("phase");
     return this.commit(this.recommend()!);
   }
 
   /** Project CT assuming passes. No RNG calls, draws, or card information. */
-  previewTurnOrder(count:number):string[] {
-    if (!Number.isSafeInteger(count)||count<1||this.outcome) return [];
-    const clone=CombatStepper.fromJSON(this.toJSON(),this.cards,this.enemyCards);
-    const result:string[]=[];
-    if (clone.actor) clone.commit({kind:"end"},true);
-    while (!clone.outcome && result.length<count) {
-      const receipt=clone.commit({kind:"advance"},true);
-      for (const ev of receipt.events) if (ev.type==="turn") result.push(ev.id);
-      if (clone.actor) clone.commit({kind:"end"},true);
+  previewTurnOrder(count: number): string[] {
+    if (!Number.isSafeInteger(count) || count < 1 || this.outcome) return [];
+    const clone = CombatStepper.fromJSON(this.toJSON(), this.cards, this.enemyCards);
+    const result: string[] = [];
+    if (clone.actor) clone.commit({ kind: "end" }, true);
+    while (!clone.outcome && result.length < count) {
+      const receipt = clone.commit({ kind: "advance" }, true);
+      for (const ev of receipt.events) if (ev.type === "turn") result.push(ev.id);
+      if (clone.actor) clone.commit({ kind: "end" }, true);
     }
     return result;
   }
 
-  recommend(strategy?:PlayerStrategy):Decision|undefined {
-    const legal=this.legal();
-    if (legal.length<=1) return legal[0];
-    const e=this.actor!;
-    const plays=legal.filter((p):p is Play=>p.kind==="play");
-    const cards=e.hand.filter(c=>plays.some(p=>p.copy===c)).map(c=>this.card(c));
-    const allies=this.s.entities.filter(a=>a.is_alive && a.is_player===e.is_player);
-    const foes=this.s.entities.filter(a=>a.is_alive && a.is_player!==e.is_player);
+  recommend(strategy?: PlayerStrategy): Decision | undefined {
+    const legal = this.legal();
+    if (legal.length <= 1) return legal[0];
+    const e = this.actor!;
+    const plays = legal.filter((p): p is Play => p.kind === "play");
+    const cards = e.hand.filter((c) => plays.some((p) => p.copy === c)).map((c) => this.card(c));
+    const allies = this.s.entities.filter((a) => a.is_alive && a.is_player === e.is_player);
+    const foes = this.s.entities.filter((a) => a.is_alive && a.is_player !== e.is_player);
     if (!foes.length) return plays[0];
-    const proposal=propose(e,cards,allies,foes,this.turn,strategy);
-    if (!proposal) return {kind:"end"};
-    const choices=plays.filter(p=>this.card(p.copy)===proposal[0]);
-    if (!choices.length) { this.s.invalid++; return {kind:"end"}; }
-    for (const preferred of [...proposal[1],e]) {
-      const match=choices.find(p=>p.target===preferred.id);
+    const proposal = propose(e, cards, allies, foes, this.turn, strategy);
+    if (!proposal) return { kind: "end" };
+    const choices = plays.filter((p) => this.card(p.copy) === proposal[0]);
+    if (!choices.length) {
+      this.s.invalid++;
+      return { kind: "end" };
+    }
+    for (const preferred of [...proposal[1], e]) {
+      const match = choices.find((p) => p.target === preferred.id);
       if (match) return match;
     }
     return choices[0];
   }
 
-  private finish(events:StepEvent[]) {
-    const e=this.actor!;
-    events.push({type:"discard",id:e.id,copies:[...e.hand]});
-    discardHand(e);
-    e.hand_slots=[];
-    expire(e,this.s.cutoff,events);
-    this.s.actor=null;
-  }
-
-  private check(events:StepEvent[]) {
-    const s=this.s;
-    if (!s.entities.some(e=>e.is_player&&e.is_alive)) s.outcome="defeat";
-    else if (!s.entities.some(e=>!e.is_player&&e.is_alive)) s.outcome="victory";
-    else if (!this.actor && s.turn>=COMBAT_TURN_CAP) s.outcome="timeout";
-    if (s.outcome && this.actor) this.finish(events);
-    if (s.outcome) events.push({type:"outcome",value:s.outcome});
-  }
-
-  private commit(cmd:Decision,project=false):Receipt {
-    const s=this.s;
-    const events:StepEvent[]=[];
-    s.selected=null;
-    if (cmd.kind==="advance") {
-      const e=tickUntilNextTurn(s.entities);
-      s.turn++;
-      events.push({type:"turn",id:e.id});
-      s.cutoff=start(e,events);
-      if (e.is_alive) {
-        s.actor=e.id;
-        if (!project) drawCards(e,HAND_SIZE,this.rng);
-        e.hand_slots=e.hand.map((_,i)=>i);
-        events.push({type:"draw",id:e.id,copies:[...e.hand]});
+  private pulse(clock: Environment, events: StepEvent[]) {
+    clock.remaining--;
+    for (const e of this.s.entities) {
+      if (!e.is_alive) continue;
+      const mods = [...e.active_modifiers];
+      for (const [i, m] of clock.terms.entries()) {
+        if (m.stat === Stat.HP && m.operation === Operation.FLAT_SUB) {
+          hpEvent(e, -Math.max(0, m.value - getCurrentStat(e, Stat.Defense)), events, "pulse", "environment");
+          if (!e.is_alive) break;
+        } else
+          events.push({
+            type: "grant",
+            id: e.id,
+            term: grant(e, mods, m, "hazard", "pulse", i, "environment"),
+          });
       }
-    } else if (cmd.kind==="play") {
-      const e=this.actor!;
-      const idx=e.hand_slots!.indexOf(cmd.slot);
-      const picks=s.entities.filter(a=>a.id===cmd.target);
-      events.push(...playCard(this.card(cmd.copy),e,picks,s.entities));
-      e.discard_pile.push(...e.hand.splice(idx,1));
-      e.hand_slots!.splice(idx,1);
-      events.push({type:"discard",id:e.id,copies:[cmd.copy]});
+      replaceModifiers(e, mods);
+    }
+  }
+
+  private finish(events: StepEvent[]) {
+    const e = this.actor!;
+    events.push({ type: "discard", id: e.id, copies: [...e.hand] });
+    discardHand(e);
+    e.hand_slots = [];
+    expire(e, this.s.cutoff, events);
+    this.s.actor = null;
+  }
+
+  private check(events: StepEvent[]) {
+    const s = this.s;
+    if (!s.entities.some((e) => e.is_player && e.is_alive)) s.outcome = "defeat";
+    else if (s.environment) {
+      if (!s.environment.remaining) s.outcome = "victory";
+    } else if (!s.entities.some((e) => !e.is_player && e.is_alive)) s.outcome = "victory";
+    else if (!this.actor && s.turn >= COMBAT_TURN_CAP) s.outcome = "timeout";
+    if (s.outcome && this.actor) this.finish(events);
+    if (s.outcome) events.push({ type: "outcome", value: s.outcome });
+  }
+
+  private commit(cmd: Decision, project = false): Receipt {
+    const s = this.s;
+    const events: StepEvent[] = [];
+    s.selected = null;
+    if (cmd.kind === "advance") {
+      const e = tickUntilNextTurn(s.entities, s.environment);
+      s.turn++;
+      events.push({ type: "turn", id: e.id });
+      if ("remaining" in e) this.pulse(e, events);
+      else s.cutoff = start(e, events);
+      if ("is_alive" in e && e.is_alive) {
+        s.actor = e.id;
+        if (!project) drawCards(e, HAND_SIZE, this.rng);
+        e.hand_slots = e.hand.map((_, i) => i);
+        events.push({ type: "draw", id: e.id, copies: [...e.hand] });
+      }
+    } else if (cmd.kind === "play") {
+      const e = this.actor!;
+      const idx = e.hand_slots!.indexOf(cmd.slot);
+      const picks = s.entities.filter((a) => a.id === cmd.target);
+      events.push(...playCard(this.card(cmd.copy), e, picks, s.entities));
+      e.discard_pile.push(...e.hand.splice(idx, 1));
+      e.hand_slots!.splice(idx, 1);
+      events.push({ type: "discard", id: e.id, copies: [cmd.copy] });
       if (!e.is_alive) this.finish(events);
     } else this.finish(events);
     this.check(events);
     s.revision++;
-    events.push({type:"phase",value:s.outcome??s.actor??"ready"});
-    return {ok:true,events};
+    events.push({ type: "phase", value: s.outcome ?? s.actor ?? "ready" });
+    return { ok: true, events: structuredClone(events) };
   }
 }

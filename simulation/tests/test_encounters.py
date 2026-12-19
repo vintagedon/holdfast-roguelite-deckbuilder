@@ -363,7 +363,7 @@ class TestResolveEvent:
         result = resolve_event([hero], choices, choice_index=0)
 
         assert result.costs_applied is not None
-        assert hero.base_stats[Stat.HP] == initial_hp - 10000
+        assert hero.current_hp == initial_hp - 10000
 
     def test_choice_1_no_effects(self):
         """Choosing option 1 (no effects/cost) leaves party unchanged."""
@@ -387,14 +387,14 @@ class TestResolveEvent:
         assert len(result.combat_log) > 0
         assert "0" in result.combat_log[0]  # choice index in message
 
-    def test_multiple_party_members_get_effects(self):
-        """Effects from event choice are applied to all party members."""
+    def test_only_payer_gets_self_effects(self):
+        """SELF terms apply to one payer."""
         hero1 = make_entity("h1")
         hero2 = make_entity("h2")
         buff_mod = make_mod(Stat.Defense, Operation.FLAT_ADD, 2000, duration=-1, target=Target.SELF)
         choice = EventChoice(description="Fortify", effects=[buff_mod], cost=[])
 
-        result = resolve_event([hero1, hero2], [choice], choice_index=0)
+        result = resolve_event([hero1, hero2], [choice], choice_index=0, payer_id="h1")
 
         assert any(m.stat == Stat.Defense for m in hero1.active_modifiers)
-        assert any(m.stat == Stat.Defense for m in hero2.active_modifiers)
+        assert not any(m.stat == Stat.Defense for m in hero2.active_modifiers)

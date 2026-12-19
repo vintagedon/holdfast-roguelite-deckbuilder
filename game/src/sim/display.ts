@@ -10,16 +10,27 @@ function freeze<T>(item: T): T {
 
 function displayEffect(effect: Modifier) {
   const copy = structuredClone(effect);
-  if (copy.operation === Operation.FLAT_ADD || copy.operation === Operation.FLAT_SUB) copy.value /= STAT_SCALE;
+  if (copy.operation === Operation.FLAT_ADD || copy.operation === Operation.FLAT_SUB)
+    copy.value /= STAT_SCALE;
   return copy;
 }
 
 export function displayTree(tree: UpgradeTree): UpgradeTree {
-  return freeze(Object.fromEntries(Object.entries(tree).map(([id, entry]) =>
-    [id, {...structuredClone(entry), added_effects: entry.added_effects.map(displayEffect)}])));
+  return freeze(
+    Object.fromEntries(
+      Object.entries(tree).map(([id, entry]) => [
+        id,
+        { ...structuredClone(entry), added_effects: entry.added_effects.map(displayEffect) },
+      ]),
+    ),
+  );
 }
 
 /** Accept either a loaded definition or its resolved player-side variant. */
 export function displayCard(card: Card): Card {
-  return freeze({...structuredClone(card), effects:card.effects.map(displayEffect), upgrade_paths:displayTree(card.upgrade_paths)});
+  return freeze({
+    ...structuredClone(card),
+    effects: card.effects.map(displayEffect),
+    upgrade_paths: displayTree(card.upgrade_paths),
+  });
 }

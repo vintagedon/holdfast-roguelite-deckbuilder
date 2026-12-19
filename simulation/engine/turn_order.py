@@ -4,9 +4,9 @@ import random as _random_module
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from models.modifier import Modifier, STAT_SCALE
-from models.enums import Stat, AiHeuristic
 from engine.stats import calculate_stat
+from models.enums import AiHeuristic, Stat
+from models.modifier import STAT_SCALE, Modifier
 
 if TYPE_CHECKING:
     from models.card import Card
@@ -72,51 +72,21 @@ def get_current_stat(entity: CombatEntity, stat: Stat) -> int:
     return calculate_stat(entity.base_stats[stat], entity.active_modifiers, stat)
 
 
-def tick_until_next_turn(entities: list[CombatEntity]) -> CombatEntity:
-    """
-    Advance CT for all living entities until one reaches CT_THRESHOLD.
-    Tie-break: highest CT overflow, then highest Speed, then list position.
-    """
-    living = [e for e in entities if e.is_alive]
-    if not living:
+def tick_until_next_turn(entities: list[CombatEntity], environment=None):
+    """Advance CT, retaining overflow. A tied environment follows all actors."""
+    queue = [(e, get_current_stat(e, Stat.Speed)) for e in entities if e.is_alive]
+    if environment:
+        queue.append((environment, CT_THRESHOLD))
+    if not queue:
         raise ValueError("No living entities to tick")
-
-    # Calculate ticks needed for each entity to reach threshold
-    min_ticks = None
-    for e in living:
-        speed = get_current_stat(e, Stat.Speed)
-        if speed <= 0:
-            continue
-        needed = max(0, CT_THRESHOLD - e.ct)
-        ticks = -(-needed // speed) if needed > 0 else 0
-        if min_ticks is None or ticks < min_ticks:
-            min_ticks = ticks
-
-    if min_ticks is None:
-        # All living entities have Speed <= 0 (e.g. everyone stunned simultaneously).
-        # Fall back to list-order: pick the first living entity so combat can continue.
-        living.sort(key=lambda e: entities.index(e))
-        actor = living[0]
-        actor.ct = 0
-        return actor
-
-    # Advance all living entities
-    for e in living:
-        speed = get_current_stat(e, Stat.Speed)
-        e.ct += min_ticks * speed
-
-    # Find ready entities (CT >= threshold)
-    ready = [e for e in living if e.ct >= CT_THRESHOLD]
-    if not ready:
-        # Should not happen, but guard against zero-speed edge case where no entity reaches threshold.
-        ready = living
-
-    # Sort: highest overflow first, then highest speed, then list order
-    ready.sort(
-        key=lambda e: (-e.ct, -get_current_stat(e, Stat.Speed), entities.index(e))
+    ticks = min(
+        max(0, (CT_THRESHOLD - e.ct + speed - 1) // speed) for e, speed in queue
     )
-
-    actor = ready[0]
+    for e, speed in queue:
+        e.ct += ticks * speed
+    actor, _ = max(
+        queue, key=lambda pair: (pair[0].ct, pair[0] is not environment, pair[1])
+    )
     actor.ct -= CT_THRESHOLD
     return actor
 

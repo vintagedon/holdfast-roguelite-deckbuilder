@@ -17,7 +17,11 @@
     "drain_life_01"
   ],
   "drafted_character_ids": [
-    "draft-1-2"
+    "draft-1-0",
+    "draft-2-2",
+    "draft-3-1",
+    "draft-4-0",
+    "draft-5-2"
   ],
   "region_difficulties": {
     "region-1": 1,
@@ -29,24 +33,43 @@
   },
   "region_order": [
     "region-1",
-    "region-2"
+    "region-2",
+    "region-3",
+    "region-4",
+    "region-5",
+    "region-6"
   ],
-  "regions_cleared": 1,
+  "regions_cleared": 6,
   "seed": 42,
   "starting_roster_ids": [
     "starter-1",
     "starter-3"
   ],
-  "total_turns": 180,
+  "total_turns": 61,
   "upgrade_branches_chosen": {
-    "arcane_strike_01": "1B",
-    "deep_focus_01": "1B"
+    "adrenaline_01": "3B_from_2B",
+    "arcane_strike_01": "3B_from_2B",
+    "deep_focus_01": "3B_from_2B",
+    "phalanx_01": "2B_from_1B",
+    "power_surge_01": "3B_from_2B"
   },
-  "victory": false,
+  "victory": true,
   "world_cards_accepted_ids": [
+    "forced_march",
+    "glass_cannon",
+    "temporal_shift",
+    "leyline_tap",
+    "overclocked",
+    "rations_cut",
+    "scavengers_greed",
     "cursed_relic",
-    "echo_chamber",
-    "martyrdom"
+    "blood_magic",
+    "barricaded",
+    "tunnel_vision",
+    "pacifism_protocol",
+    "martyrdom",
+    "unstable_mutagen",
+    "hyper_metabolism"
   ],
   "world_cards_skipped_ids": []
 }
