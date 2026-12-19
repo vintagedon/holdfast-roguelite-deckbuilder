@@ -51,6 +51,7 @@ export enum CampaignStepperPhase {
 const P = CampaignStepperPhase;
 const restoring = Symbol();
 export type Command =
+  | {kind:"reveal"; id:string}
   | Decision
   | { kind: "region" | "research"; region: string }
   | { kind: "party"; ids: string[] }
@@ -156,7 +157,12 @@ export class CampaignStepper {
     return [...this.s.selectedPartyIds];
   }
   get party() {
-    return this.combat?.snapshot().entities ?? structuredClone(this.s.party);
+    const actors=this.combat?.snapshot().entities ?? structuredClone(this.s.party);
+    for(const a of actors) {
+      a.draw_pile=[];a.discard_pile=[];
+      if(!a.is_player){a.hand=[];a.hand_slots=[];a.card_pool=[];}
+    }
+    return actors;
   }
   get receipt() { return publicFrame(this.last); }
   /** Privileged, for parity checks only. */
@@ -223,7 +229,11 @@ export class CampaignStepper {
       }
       case P.ENCOUNTER_ACTIVE: {
         if (this.combat?.outcome || this.s.eventDone) return [{ kind: "complete" }];
-        if (this.combat) return this.playerTurn ? this.combat.legal() : [{ kind: "advance" }];
+        if(this.combat) {
+          const commands:Command[]=this.playerTurn?this.combat.legal():[{kind:"advance"}];
+          if(!this.combat.selection) for(const id of this.combat.revealable())commands.push({kind:"reveal",id});
+          return commands;
+        }
         const enc = this.encounter;
         if (enc?.type !== "event") throw new Error("missing encounter");
         return eventOptions(this.s.party, enc.choices).map((p) => ({ kind: "event", ...p }));
@@ -307,6 +317,13 @@ export class CampaignStepper {
         record({ actors: s.party.map(actorRecord) });
         this.prepare();
         break;
+      case "reveal": {
+        const receipt=b!.reveal(cmd.id,ticket.battle!);
+        if(!receipt.ok)return receipt;
+        record(battleRecord(b!,[]));
+        s.revision++;
+        return receipt;
+      }
       case "advance":
       case "play":
       case "end": {
@@ -315,7 +332,7 @@ export class CampaignStepper {
         const actual = cmd.kind === "advance" ? b!.recommend()! : cmd;
         const receipt =
           cmd.kind === "advance"
-            ? b!.advance()
+            ? b!.resolveAdvance()
             : cmd.kind === "end"
               ? b!.endTurn(ticket.battle!)
               : b!.playCard(ticket.battle!, cmd.target);

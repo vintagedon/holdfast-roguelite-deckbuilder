@@ -52,11 +52,26 @@ function controls(ctx: ScreenContext, rows: HTMLElement[]) {
       }
     }
   } else if (b) {
-    const { entities, actor, environment } = b.snapshot();
+    const { actor, environment } = b.snapshot();
+    const entities=s.party;
     if (environment)
       rows.push(
         readoutLine("Pulses left " + environment.remaining + " · " + environment.terms.map(term).join(", ")),
       );
+    if(s.profile!=="control"&&!environment){
+      rows.push(readoutLine("Next if all pass · "+b.previewTurnOrder(6).join(" → ")));
+      for(const p of b.forecasts()) {
+        const effects=p.effects?.map(e=>"delta" in e ? e.id+" "+units(e.delta!)+" HP → "+units(e.hp!) :
+          e.id+" "+e.stat+" "+e.operation+" "+(e.operation!.startsWith("FLAT")?units(e.value!):e.value+"%")+" × "+e.duration);
+        rows.push(readoutLine(p.actor+" · next activation #"+p.order.length+" · "+p.category+" "+p.sides.join(" + ")+
+          (p.reason?" · canceled · "+p.reason:"")+
+          (p.card?" · "+s.gameData.cards_by_id[p.card].name+" → "+(p.target??"automatic")+" · hits "+
+            p.effects!.filter(e=>"delta" in e&&e.delta!<=0).length+" · "+effects!.join(", "):"")));
+        const reveal=picks.find(c=>c.kind==="reveal"&&c.id===p.actor);
+        if(import.meta.env.DEV&&reveal) rows.push(choice(ctx,"Reveal · "+p.actor,reveal));
+      }
+      rows.push(readoutLine("Conditional first play · later plays unknown"));
+    }
     const active = entities.find((e) => e.id === actor);
     if (active?.is_player) {
       rows.push(readoutLine("Hand · select a card, then confirm its recipient"));

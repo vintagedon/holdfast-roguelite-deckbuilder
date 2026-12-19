@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 
 from agents.enemy_ai_v2 import pick_enemy_action_v2
+from engine.tempo import enabled
+from engine.plans import reserve, deal, reason, project, detached
 from engine.actions import expire, grant, hp_event, play_card, start, targets
 from engine.turn_order import (
     HAND_SIZE,
@@ -102,7 +104,25 @@ class Battle:
                 True,
             )
 
+        self.plans = {}
+        self.forced = None
         self.check([])
+        if enabled(profile, "plans") and not self.outcome:
+            self.plans = {e.id: reserve(self, e) for e in enemies if e.is_alive}
+
+    def forecasts(self, detail=False):
+        return [project(self, id, detail) for id in self.plans]
+
+    def reveal(self, id, revision):
+        if (
+            revision != self.revision
+            or id not in self.plans
+            or any(p["shown"] for p in self.plans.values())
+        ):
+            raise ValueError("stale reveal")
+        self.plans[id]["shown"] = True
+        self.revision += 1
+        return self.forecasts()
 
     def card(self, copy):
         return (self.cards if self.active.is_player else self.enemy_cards)[
@@ -122,6 +142,8 @@ class Battle:
         ] + [dict(kind="end")]
 
     def recommend(self, strategy=None):
+        if self.forced:
+            return self.forced
         legal = self.legal()
         if not legal:
             return None
@@ -139,7 +161,18 @@ class Battle:
                 e, cards, foes, [a for a in allies if a is not e], self.turn
             )
         elif strategy:
-            proposal = strategy.select_card(e, cards, allies, foes)
+            visible = []
+            for foe in foes:
+                a = detached(foe)
+                a.hand, a.hand_slots, a.draw_pile, a.discard_pile, a.card_pool = (
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                )
+                visible.append(a)
+            proposal = strategy.select_card(e, cards, allies, visible)
         else:
             proposal = (
                 min(cards, key=lambda c: c.energy_cost),
@@ -182,10 +215,11 @@ class Battle:
         self.active = None
 
     def commit(self, cmd):
-        if cmd not in self.legal():
+        if cmd not in self.legal() or (self.forced and cmd != self.forced):
             raise ValueError("illegal command")
         events = []
         e = self.active
+        self.forced = None
         if cmd["kind"] == "advance":
             e = tick_until_next_turn(self.entities, self.environment)
             self.turn += 1
@@ -196,7 +230,24 @@ class Battle:
                 self.cutoff = start(e, events, self.profile)
             if e is not self.environment and e.is_alive:
                 self.active = e
-                draw_cards(e, HAND_SIZE, self.rng)
+                if e.id in self.plans:
+                    p = self.plans.pop(e.id)
+                    deal(e, p)
+                    why = p["broken"] or reason(
+                        e, p["play"], self.entities, self.enemy_cards
+                    )
+                    if not why and not p["play"] and len(self.legal()) > 1:
+                        why = "new options"
+                    self.forced = None if why else p["play"]
+                    events.append(
+                        dict(
+                            type="intent",
+                            id=e.id,
+                            value=why or ("committed" if self.forced else "pass"),
+                        )
+                    )
+                else:
+                    draw_cards(e, HAND_SIZE, self.rng)
                 e.hand_slots = list(range(len(e.hand)))
                 events.append(dict(type="draw", id=e.id, copies=e.hand[:]))
         elif cmd["kind"] == "play":
@@ -211,6 +262,36 @@ class Battle:
         else:
             self.finish(events)
         self.check(events)
+        if self.plans:
+            living = {a.id for a in self.entities if a.is_alive}
+            for id, p in list(self.plans.items()):
+                if id not in living or self.outcome:
+                    events.append(
+                        dict(
+                            type="intent",
+                            id=id,
+                            value="caster" if id not in living else "battle ended",
+                        )
+                    )
+                    del self.plans[id]
+                elif (
+                    not p["broken"]
+                    and p["play"]
+                    and p["play"]["target"]
+                    and p["play"]["target"] not in living
+                ):
+                    p["broken"] = "target"
+                    events.append(dict(type="intent", id=id, value="target"))
+        if (
+            not self.outcome
+            and e
+            and e is not self.environment
+            and not e.is_player
+            and e.is_alive
+            and not self.active
+            and enabled(self.profile, "plans")
+        ):
+            self.plans[e.id] = reserve(self, e)
         self.revision += 1
         events.append(
             dict(

@@ -15,7 +15,7 @@ export const mainMenuScreen: ScreenDefinition = {
     return makePanel({
       accent: "primary",
       title: "Holdfast",
-      readout: `Seed ${stepper.seed} · ${conquered}/6 regions conquered`,
+      readout: `${stepper.profile} · Seed ${stepper.seed} · ${conquered}/6 regions conquered`,
       body: [readoutLine("A roguelite deckbuilder on the dark-fantasy frontier. Six regions stand between you and victory.")],
       advanceLabel: "Begin Campaign",
       advanceAccent: "primary",

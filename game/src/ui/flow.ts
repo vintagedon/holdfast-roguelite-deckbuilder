@@ -26,6 +26,7 @@ export function phaseToScreen(phase: CampaignStepperPhase): ScreenName {
 export function describeAction(s: CampaignStepper, c?: Command) {
   if (!c) return "Finished";
   switch (c.kind) {
+    case "reveal": return "Reveal "+c.id;
     case "advance":
       return "Advance time";
     case "end":
@@ -75,6 +76,7 @@ export function receiptPanel(s: CampaignStepper) {
   const summary = document.createElement("summary");
   const steps = (events ?? []).flatMap((e) => {
     if (e.type === "payment") return [e.id + " played " + e.card + " · paid " + e.paidDisplay];
+    if(e.type==="intent") return [e.id+" · "+e.value+(["committed","pass"].includes(e.value)?"":" · plan canceled")];
     if (e.type === "death") return [e.id + " fell"];
     if ("damageRaw" in e)
       return [e.id + " " + (e.healingRaw ? "+" + e.healingDisplay : "−" + e.damageDisplay) + " HP"];

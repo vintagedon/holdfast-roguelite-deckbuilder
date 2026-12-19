@@ -26,7 +26,9 @@ async function main(): Promise<void> {
 
   const gameData = await loadGameData();
   const resume = import.meta.env.DEV && params.get("resume") === "1" ? loadCampaign(gameData) : null;
-  const stepper = resume ?? new CampaignStepper(seed, gameData);
+  const selected = import.meta.env.DEV ? params.get("profile") : null;
+  const profile = selected==="tempo"||selected==="tough"||selected==="plans"?selected:"control";
+  const stepper = resume ?? new CampaignStepper(seed, gameData,profile);
 
   const root = document.getElementById("game-root");
   if (!root) throw new Error("#game-root mount node missing");

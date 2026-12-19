@@ -289,6 +289,15 @@ def run_campaign(
             turn=b.turn,
             revision=b.revision,
             invalid=b.invalid,
+            **(
+                dict(
+                    plans={k: v.copy() for k, v in b.plans.items()},
+                    forced=b.forced,
+                    public=b.forecasts(),
+                )
+                if enabled(profile, "plans")
+                else {}
+            ),
         )
 
     record(

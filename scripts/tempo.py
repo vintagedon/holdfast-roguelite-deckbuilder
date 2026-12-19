@@ -102,7 +102,15 @@ def measure(args):
             step["ticks"] = min(
                 max(0, (CT_THRESHOLD - ct + s - 1) // s) for ct, s in queue
             )
-        events = commit(b, cmd)
+        if (
+            getattr(b, "profile", None) in ("plans", "tempo", "tough")
+            and not b.environment
+        ):
+            from tempo_threats import observe
+
+            events = observe(b, cmd, current, commit, step)
+        else:
+            events = commit(b, cmd)
         if b.active and cmd["kind"] == "advance" and hasattr(b, "profile"):
             from engine.tempo import refresh
 
@@ -207,6 +215,10 @@ def measure(args):
 
 
 def summarize(row, b):
+    if "plans" in b:
+        from tempo_threats import count_plans
+
+        count_plans(row, b)
     actors = b["actors"]
     steps = b["steps"]
     ids = [a["id"] for a in actors]

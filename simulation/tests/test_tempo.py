@@ -100,3 +100,98 @@ def test_opening_and_terrain():
         if seed == 557:
             assert not any(len(r["legal"]) > 1 for r in hands(traces[0]))
             assert any(len(r["legal"]) > 1 for r in hands(traces[-1]))
+
+
+from engine.battle import Battle
+
+
+def duel(speed=90, enemy="arcane_strike_01", hero="frost_bolt_01"):
+    return Battle(
+        [actor("a", hp=100, speed=110, pool=[hero])],
+        [actor("b", False, speed, 100, pool=[enemy] if enemy else [])],
+        cards,
+        random.Random(2),
+        profile="plans",
+    )
+
+
+def step(b):
+    return b.commit(b.recommend())
+
+
+@pytest.mark.parametrize("speed,ready", [(65, False), (105, True)])
+def test_slow_retains_charge(speed, ready):
+    b = duel(speed)
+    step(b)
+    assert b.active.id == "a"
+    before = b.entities[1].ct
+    cmd = b.plans["b"]["play"]
+    step(b)
+    assert b.entities[1].ct == before and b.plans["b"]["play"] == cmd
+    step(b)
+    step(b)
+    assert (b.active.id == "b") == ready
+
+
+def test_reveal_expiry_and_reshuffle():
+    b = duel(120)
+    plan = b.plans["b"]
+    assert (
+        "card" not in b.forecasts()[0]
+        and b.reveal("b", 0)[0]["card"] == "arcane_strike_01"
+    )
+    with pytest.raises(ValueError):
+        b.reveal("b", 0)
+    step(b)
+    assert b.forced == plan["play"] and not b.forecasts()
+    step(b)
+    step(b)
+    assert b.plans["b"]["refill"] and not b.plans["b"]["shown"]
+    reserved = b.plans["b"]["refill"][:]
+    while b.active is None or b.active.id != "b":
+        if b.active:
+            b.commit({"kind": "end"})
+        else:
+            step(b)
+    assert b.active.hand == reserved
+
+
+def test_support_pass_cancellation_and_reactive():
+    assert duel(enemy=None).forecasts()[0]["category"] == "pass"
+    assert duel(enemy="phalanx_01").forecasts()[0]["category"] == "support"
+    b = duel(120)
+    e = b.entities[1]
+    grant(
+        e,
+        e.active_modifiers,
+        Modifier(
+            stat=Stat.Energy,
+            operation=Operation.FLAT_SUB,
+            value=2000,
+            duration=1,
+            target=Target.SELF,
+        ),
+        "combat",
+        "loss",
+        1,
+        "a",
+    )
+    assert b.forecasts()[0]["reason"] == "energy"
+    assert any(ev.get("value") == "energy" for ev in step(b))
+    assert not b.forced
+    b = duel()
+    b.entities[1].current_hp = 1
+    step(b)
+    assert any(e.get("value") == "caster" for e in step(b))
+    assert not b.plans
+    heroes = [actor("a"), actor("c", hp=40)]
+    foes = [actor(n, False, 125, 60, pool=["arcane_strike_01"]) for n in ["x", "y"]]
+    b = Battle(heroes, foes, cards, random.Random(3), profile="plans")
+    heroes[0].current_hp = 1
+    step(b)
+    ev = step(b)
+    assert b.plans["y"]["broken"] == "target"
+    assert any(x.get("value") == "target" for x in ev)
+    step(b)
+    step(b)
+    assert not b.forced and b.recommend()["target"] == "c"

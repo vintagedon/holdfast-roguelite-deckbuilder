@@ -12,6 +12,7 @@ import {
 } from "./types";
 
 export type StepEvent =
+  | {type:"intent"; id:string; value:string}
   | {
       type: "payment";
       id: string;

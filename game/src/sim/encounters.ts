@@ -111,7 +111,7 @@ export function runBattle(battle: CombatStepper, options: BattleOptions = {}): C
       ? cmd.kind === "play"
         ? battle.playCard(battle.capture(cmd.slot), cmd.target)
         : battle.endTurn(battle.capture())
-      : battle.advance();
+      : battle.resolveAdvance();
     if (!result.ok) throw new Error(result.reason);
     options.observe?.(battle, cmd, result.events);
     let payment,
