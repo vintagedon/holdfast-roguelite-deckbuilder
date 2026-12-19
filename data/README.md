@@ -15,6 +15,8 @@ tags:
 
 # Shared Game Data
 
+[tempo.json](tempo.json) holds version 1 of the [07b experiment](../docs/07b-tempo-handoff.md). Bands and flat grants use display units. The Energy array is indexed by original display Energy. The elite pair is an integer numerator and denominator. Both engines read the shared file directly. Control stays first and remains the default.
+
 JSON definitions for all game entities — cards, characters, regions, encounters, and world deck. This is the shared contract between the GameUI frontend and Python simulation. Both consume these files directly; neither owns them.
 
 ---

@@ -15,6 +15,8 @@ tags:
 
 # Balance Simulation
 
+The [07b comparison tools](../scripts/README.md) run the isolated stock experiment and the corrected control. Pass `profile="tempo"` or `profile="tough"` to `run_campaign` for the two local candidates. Keep privileged traces out of player views.
+
 Python Monte Carlo simulation that validates card math, detects degenerate combos, and tunes modifier values across thousands of procedurally generated campaigns. This is Phase 1 — the first code written for the project.
 
 ---

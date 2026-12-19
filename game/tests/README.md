@@ -18,6 +18,8 @@ related_documents:
 
 # Screen Capture Harness
 
+The [07b walkthrough](../../docs/07b-tempo-handoff.md) adds DEV captures for earlier and later forecasts, reloaded selection, hazard confirmation, the earned crossing, an upgraded attack and both terminal outcomes. `tempo.ts` checks independent Python frames against batch and interactive TypeScript. See [commands](../../scripts/README.md).
+
 A Playwright (Chromium headless) regression harness that boots the game, walks every placeholder screen off the real `CampaignStepper`, captures a disposable diagnostic screenshot per screen, and asserts zero console errors and zero non-origin network requests (the vendored framework is self-contained).
 
 ## Running

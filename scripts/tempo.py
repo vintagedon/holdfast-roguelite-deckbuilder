@@ -61,6 +61,8 @@ def measure(args):
     ai = policy()
     battles = []
     commands = []
+    entries = []
+    event_frames = []
     errors = []
     commit = Battle.commit
     select = ai.select_card
@@ -137,6 +139,15 @@ def measure(args):
     class Trace:
         def append(self, row):
             commands.append(row["cmd"])
+            kind = row["cmd"]["kind"]
+            if kind in ("party", "complete"):
+                entries.append({a[0]: a[1] for a in row["actors"]})
+            if kind == "event":
+                event_frames.append(
+                    dict(
+                        at=len(commands) - 1, events=row["events"], actors=row["actors"]
+                    )
+                )
 
     start = time.monotonic()
     with ExitStack() as stack:
@@ -181,6 +192,7 @@ def measure(args):
             else "victory",
             exit=compact({a.id: stat(a, Stat.HP) for a in res.final_state}),
         )
+        row["entry"] = compact(entries[i + region - 1])
         if not event:
             summarize(row, next(it))
         encounters.append(row)
@@ -220,7 +232,15 @@ def measure(args):
     return (
         c,
         encounters,
-        compact(dict(**key, commands=commands, wrong=errors, battles=battles)),
+        compact(
+            dict(
+                **key,
+                commands=commands,
+                wrong=errors,
+                battles=battles,
+                events=event_frames,
+            )
+        ),
     )
 
 
@@ -404,3 +424,4 @@ if __name__ == "__main__":
                     if k in c and str(c[k]) != v
                 ]
                 print("differences", Counter(d[2] for d in diff), diff[:8], flush=True)
+                assert not diff

@@ -81,7 +81,11 @@ def probe(b, cmd):
             a = branch(b, id, None)
             if not a["loss"]:
                 continue
+            blind = next((p for p in legal if p.get("copy") == guard["copy"]), None)
+            if not blind:
+                continue
             g = branch(b, id, guard)
+            unshown = branch(b, id, blind)
             d = branch(b, id, slow)
             if g["loss"] >= a["loss"] or not d["after"] or d["after"].get("reason"):
                 continue
@@ -96,6 +100,7 @@ def probe(b, cmd):
                 enemy=id,
                 hidden=b.forecasts(),
                 passed=a,
+                blind=unshown,
                 guard=g,
                 slow=d,
                 extra=extra,

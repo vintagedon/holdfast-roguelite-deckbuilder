@@ -23,6 +23,7 @@ Game design specifications and research references for Holdfast. The GDD is the 
 ```
 docs/
 ├── README.md                       # This file
+├── 07b-tempo-handoff.md             # Opt-in review and 08b interface
 ├── 07a-engine-handoff.md            # Replay and command contract
 ├── game-design-document.md         # Complete GDD — the source of truth
 ├── documentation-standards/        # Templates and tagging strategy
@@ -35,6 +36,7 @@ docs/
 
 | Document | Purpose | Status |
 |----------|---------|--------|
+| [07b-tempo-handoff.md](07b-tempo-handoff.md) | Local controls, provisional pacing results and 08b proposals | Delivery review |
 | [07a-engine-handoff.md](07a-engine-handoff.md) | Local replay, commands, v2 saves and world behavior | Delivery review |
 | [game-design-document.md](game-design-document.md) | Complete game design spec — mechanics, systems, architecture, pitfalls | Includes 07a rules |
 | Historical research (outside this checkout) | Gemini Deep Research output — code samples, card examples, simulation framework | Reference material |

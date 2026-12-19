@@ -19,6 +19,8 @@ related_documents:
 
 # Game Frontend
 
+The [07b review](../docs/07b-tempo-handoff.md) adds DEV-only new-run profiles. Compare `?seed=1`, `?seed=1&profile=tempo` and `?seed=1&profile=tough`. The built game stays on control.
+
 Full-DOM GameUI dark-fantasy frontend for Holdfast. A pinned copy of the [GameUI](https://github.com/vintagedon/gameui-browser-gaming-framework) zero-build-step framework is vendored under `vendor/gameui/`; the dark-fantasy preset is the single styling source. A hand-rolled vanilla DOM screen router (`src/ui/router.ts`) exposes `showScreen(name, stepper)` over one mount node and transitions between placeholder screens, one per `CampaignStepperPhase`, each rendered inside GameUI chrome. There is no canvas, no game-engine runtime, and no UI-framework dependency; the frontend is a renderer and input shell over the browser-safe TypeScript simulation in `src/sim/`.
 
 ## Commands

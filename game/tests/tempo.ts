@@ -33,7 +33,12 @@ for (const line of readFileSync(process.argv[2], "utf8").trim().split("\n")) {
     const c = trace[i].cmd;
     const cmd = s.legal()[0]?.kind === "advance" ? { kind: "advance" } : c;
     if (policy === "Review") assert.deepEqual(s.recommend(), cmd, "recommendation " + i);
-    if (i <= 12 || c.kind === "route" || trace[i - 1].hazard && i < 60 || i % 47 === 0) {
+    const prior = trace[i - 1];
+    const boundary = prior.hazard && (i < 60 || ["play", "brace", "impact"].includes(prior.cmd.kind));
+    const casualty = prior.events?.some((e: { type: string }) => e.type === "death");
+    const firstDraw = trace[i].events?.some((e: { type: string; id: string }) =>
+      e.type === "draw" && e.id.startsWith("enemy-")) && trace[i].turn <= 4;
+    if (i <= 12 || c.kind === "route" || boundary || casualty || firstDraw || i % 47 === 0) {
       const before = s.toJSON();
       const stale = s.capture(cmd.slot);
       s = CampaignStepper.fromJSON(JSON.parse(JSON.stringify(before)), data);
@@ -65,17 +70,17 @@ if (process.argv[3]) {
   assert.deepEqual(base.getCombatStepper()!.forecasts(), fork.hidden);
   const start = base.toJSON();
   assert.deepEqual(start.combat!.plans, fork.plans);
-  for (const name of ["passed", "guard", "slow"]) {
+  for (const name of ["passed", "blind", "guard", "slow"]) {
     const s = CampaignStepper.fromJSON(start, data);
     const b = s.getCombatStepper()!;
-    if (name !== "passed") {
+    if ((name === "guard" || name === "slow")) {
       submit(s, { kind: "reveal", id: fork.enemy });
       assert.deepEqual(b.forecasts().find(p => p.actor === fork.enemy), fork[name].before);
     }
     for (const [i, { cmd, events }] of fork[name].steps.entries()) {
       submit(s, cmd);
       assert.deepEqual((s.diagnosticFrame as any).events, events);
-      if (i === 0 && name !== "passed") assert.deepEqual(b.forecasts().find(p => p.actor === fork.enemy), fork[name].after);
+      if (i === 0 && (name === "guard" || name === "slow")) assert.deepEqual(b.forecasts().find(p => p.actor === fork.enemy), fork[name].after);
     }
     console.log(name, "actual raw loss", fork[name].loss, "hero activations", fork[name].heroes);
   }

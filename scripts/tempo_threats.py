@@ -1,6 +1,7 @@
 """Privileged observer. Never feed this information back to the policy."""
 
 from copy import copy
+from collections import Counter
 from engine.plans import detached, project
 
 
@@ -32,7 +33,7 @@ def change(a, z):
         kill=not a["gone"] and z["gone"],
         guard=max(0, a["loss"] - z["loss"]),
         save=bool(set(a["doomed"]) - set(z["doomed"])),
-        extra=len(z["ahead"]) > len(a["ahead"]),
+        extra=bool(Counter(z["ahead"]) - Counter(a["ahead"])),
         prevent=a["loss"] > 0 and z["loss"] == 0,
     )
 
@@ -124,7 +125,22 @@ def count_plans(row, b):
     def altered(c):
         return c["kill"] or c["guard"] or c["extra"]
 
+    direct = [
+        r
+        for r in attacks
+        if any(e.get("delta", 0) < 0 for e in r["announced"].get("effects", []))
+    ]
     row.update(
+        damaging_windows=sum(r["decision"] for r in direct),
+        damaging_options=sum(bool(r["option"]) for r in direct),
+        damaging_answers=sum(any(altered(c) for c in r["changes"]) for r in direct),
+        damaging_fulfilled=sum(r["actual"] is not None for r in direct),
+        damaging_cancelled=sum(r["result"] != "committed" for r in direct),
+        frost_attempts=sum(
+            s["cmd"].get("copy", "").startswith("frost_bolt")
+            and not s["actor"].startswith("enemy-")
+            for s in b["steps"]
+        ),
         plans=len(nonpass),
         plan_pass=len(records) - len(nonpass),
         attack_plans=len(attacks),
@@ -147,7 +163,19 @@ def count_plans(row, b):
         cancel=sum(r["result"] != "committed" for r in nonpass),
         fulfilled=sum(r["actual"] is not None for r in attacks),
         actual_harm=sum(r["actual"] or 0 for r in attacks),
-        blocked=sum(r["actual"] == 0 for r in attacks),
+        blocked=sum(
+            r["actual"] == 0
+            and any(
+                e["type"] == "hp" and e["damageRaw"] == 0 and e["healingRaw"] == 0
+                for e in r.get("receipt", [])
+            )
+            for r in attacks
+        ),
+        delayed_only=sum(
+            r["actual"] == 0
+            and not any(e["type"] == "hp" for e in r.get("receipt", []))
+            for r in attacks
+        ),
         saved=sum(any(c["save"] for c in r["changes"]) for r in nonpass),
         prevented=sum(any(c["prevent"] for c in r["changes"]) for r in nonpass),
         reduction=sum(max([c["guard"] for c in r["changes"]] + [0]) for r in nonpass),

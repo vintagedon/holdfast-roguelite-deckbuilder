@@ -18,6 +18,8 @@ related_documents:
 
 # UI Layer
 
+The [07b experiment](../../../docs/07b-tempo-handoff.md) reads conditional plans, CT order and wound forecasts from the stepper. Render the redacted receipt. DEV adds reveal, timed review and profile selection before a new run.
+
 The Holdfast frontend is a full-DOM consumer of the vendored GameUI framework (`vendor/gameui/`) on the dark-fantasy preset. This directory holds the typed factory boundary and the hand-rolled screen router.
 
 | Path | Purpose |
