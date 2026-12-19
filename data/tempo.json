@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "profiles": ["control", "speed", "floor", "energy", "plans", "tempo", "tough"],
+  "bands": {"defensive":[65,85], "balanced":[85,105], "aggressive":[105,125]},
+  "reserved": [125,145],
+  "energy": [0,1,3,3,4,4,5,5],
+  "specialist": 6,
+  "terrain": 1,
+  "floor": 2,
+  "elite": [3,2],
+  "hazard": {"spread":14, "focused":24, "perLevel":2, "brace":4}
+}

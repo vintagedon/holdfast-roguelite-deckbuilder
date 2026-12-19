@@ -33,6 +33,7 @@ import {
   type GameData,
 } from "./types";
 import { publicEvents, publicFrame } from "./public";
+import {enabled, offset, refresh, config, type Profile} from "./tempo";
 import { fingerprint, validate } from "./snapshot";
 
 export enum CampaignStepperPhase {
@@ -61,6 +62,7 @@ export type Command =
   | { kind: "route" };
 export type Ticket = Readonly<{ revision: number; origin: string; battle: Token | null }>;
 interface Progress {
+  experiment?: {profile:Profile; version:number; energy:Record<string,number>};
   phase: CampaignStepperPhase;
   state: CampaignState;
   revision: number;
@@ -78,7 +80,7 @@ interface Progress {
   offers: { id: string; accept: boolean; pending: boolean }[];
 }
 export interface CampaignStepperState extends Progress {
-  version: 2;
+  version: 2 | 3;
   content: string;
   checksum: string;
   rng: RngState;
@@ -99,7 +101,7 @@ export class CampaignStepper {
   constructor(
     readonly seed: number,
     readonly gameData: GameData,
-    mode?: typeof restoring,
+    profile:Profile="control", mode?: typeof restoring,
   ) {
     if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error("Invalid seed");
     this.content = fingerprint(gameData);
@@ -124,9 +126,19 @@ export class CampaignStepper {
       offers: [],
     };
     if (mode !== restoring) {
-      initialize(state, gameData, this.rng, this.registry);
+      initialize(state, gameData, this.rng, this.registry,profile);
+      if(profile!=="control"){
+        this.s.experiment={profile,version:config.version,energy:{}};
+        if(enabled(profile,"energy")) for(const hero of state.roster)
+          this.s.experiment.energy[hero.id]=offset(hero.base_stats.Energy);
+      }
       this.last = frame(state, this.rng, { kind: "begin", seed }, initialRecord(state, gameData));
     }
+  }
+  get profile() {return this.s.experiment?.profile??"control";}
+  deploymentEnergy(id:string) {
+    const [hero]=deploy(this.s.state,this.region,[id],this.gameData,this.s.experiment?.energy);
+    return refresh(hero,this.profile);
   }
   get state() {
     return structuredClone(this.s.state);
@@ -291,7 +303,7 @@ export class CampaignStepper {
         break;
       case "party":
         s.selectedPartyIds = [...cmd.ids];
-        s.party = deploy(state, this.region, cmd.ids, this.gameData);
+        s.party = deploy(state, this.region, cmd.ids, this.gameData,s.experiment?.energy);
         record({ actors: s.party.map(actorRecord) });
         this.prepare();
         break;
@@ -365,6 +377,8 @@ export class CampaignStepper {
       }
       case "draft":
         state.roster.push(s.draftCandidates.find((c) => c.id === cmd.id)!);
+        if(s.experiment && enabled(this.profile,"energy"))
+          s.experiment.energy[cmd.id]=offset(state.roster.at(-1)!.base_stats.Energy);
         state.drafted_characters.push(cmd.id);
         s.draftCandidates = [];
         this.rng.shuffle(s.remaining);
@@ -401,6 +415,7 @@ export class CampaignStepper {
     if (enc.type === "event") return;
     const enemies = enc.type === "combat" ? opponents(this.region, enc.enemies, this.registry) : [];
     this.combat = new CombatStepper(this.s.party, enemies, this.cards, {
+      profile:this.profile,key:this.seed+"/"+this.origin,difficulty:this.region.assigned_difficulty,
       encounter: this.origin,
       rng: this.rng,
       enemyCards: this.gameData.cards_by_id,
@@ -414,7 +429,7 @@ export class CampaignStepper {
   toJSON(): CampaignStepperState {
     const snapshot = structuredClone({
       ...this.s,
-      version: 2 as const,
+      version: this.s.experiment?3 as const:2 as const,
       content: this.content,
       rng: this.rng.getState(),
       enemyRegistry: [...this.registry.values()],
@@ -425,7 +440,7 @@ export class CampaignStepper {
   static fromJSON(input: CampaignStepperState, data: GameData) {
     validate(input, data);
     const { version, content, checksum, rng, enemyRegistry, combat, ...s } = structuredClone(input);
-    const step = new CampaignStepper(s.state.seed, data, restoring);
+    const step = new CampaignStepper(s.state.seed, data, s.experiment?.profile, restoring);
     step.s = s;
     step.rng.setState(rng);
     step.registry = new Map(enemyRegistry.map((e) => [e.id, e]));

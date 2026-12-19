@@ -84,6 +84,9 @@ def resolve_combat(
     rng=None,
     enemy_cards=None,
     observe=None,
+    profile="control",
+    key="",
+    difficulty=1,
 ) -> CombatResult:
     entities = party + enemies
     if region_modifiers:
@@ -91,7 +94,13 @@ def resolve_combat(
     if world_modifiers:
         scoped(entities, world_modifiers, "world", "deck")
     battle = Battle(
-        party, enemies, cards_by_id or {}, rng or _random_module.Random(0), enemy_cards
+        party,
+        enemies,
+        cards_by_id or {},
+        rng or _random_module.Random(0),
+        enemy_cards,
+        profile=profile,
+        key=key,
     )
     return run_battle(battle, player_strategy, observe)
 
@@ -190,6 +199,9 @@ def resolve_hazard(
     rng=None,
     strategy=None,
     observe=None,
+    profile="control",
+    key="",
+    difficulty=1,
 ):
     if region_modifiers:
         scoped(party, region_modifiers, "region", "terrain")
@@ -200,6 +212,9 @@ def resolve_hazard(
         [],
         cards_by_id or {},
         rng or _random_module.Random(0),
+        profile=profile,
+        key=key,
+        difficulty=difficulty,
         environment=Environment(hazard_modifiers, hazard_duration),
     )
     damage = {e.id: 0 for e in party}

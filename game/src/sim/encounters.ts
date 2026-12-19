@@ -58,6 +58,7 @@ export interface EventResult {
 }
 
 export interface BattleOptions {
+  profile?: import("./tempo").Profile; key?:string; difficulty?:number;
   region_modifiers?: Modifier[];
   world_modifiers?: Modifier[];
   player_strategy?: PlayerStrategy;

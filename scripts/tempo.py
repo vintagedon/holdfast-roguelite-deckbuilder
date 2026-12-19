@@ -103,6 +103,10 @@ def measure(args):
                 max(0, (CT_THRESHOLD - ct + s - 1) // s) for ct, s in queue
             )
         events = commit(b, cmd)
+        if b.active and cmd["kind"] == "advance" and hasattr(b, "profile"):
+            from engine.tempo import refresh
+
+            step["shortfall"] = refresh(b.active, b.profile)[1]
         step.update(turn=b.turn, events=events)
         if b.active:
             step.update(

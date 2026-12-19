@@ -10,6 +10,7 @@ from typing import Union
 from campaign.loader import GameData
 from campaign.state import CampaignState, RegionState
 from engine.actions import scoped
+from engine.tempo import configure, enabled, offset
 from engine.battle import actor_record
 from engine.encounters import (
     CombatResult,
@@ -171,6 +172,7 @@ def run_campaign(
     trace=None,
     limit=6,
     audit_policy=False,
+    profile="control",
 ) -> CampaignResult:
     """
     Execute one full campaign.
@@ -225,6 +227,7 @@ def run_campaign(
             cards_by_id=local_cards,
         )
         region.id = f"region-{diff}"
+        configure(region, enemy_registry, profile, seed)
         rs = RegionState(region=region, assigned_difficulty=diff)
         state.region_states.append(rs)
         region_difficulties[region.id] = diff
@@ -251,6 +254,11 @@ def run_campaign(
             f"Free intel: {reveal.region.name} revealed to level 1"
         )
 
+    energy = (
+        {c.id: offset(c.base_stats[Stat.Energy]) for c in state.roster}
+        if enabled(profile, "energy")
+        else {}
+    )
     history = []
 
     def record(cmd, **payload):
@@ -349,6 +357,7 @@ def run_campaign(
         ]
         for e in party:
             e.card_pool = all_card_ids[:]
+            e.base_stats[Stat.Energy] += energy.get(e.id, 0)
         scoped(party, region.modifier_stack, "region", region.id)
         record(dict(kind="party", ids=ids), actors=[actor_record(e) for e in party])
         for index, enc in enumerate(region.encounters):
@@ -371,6 +380,9 @@ def run_campaign(
                     rng=rng,
                     enemy_cards=game_data.cards_by_id,
                     observe=watch,
+                    profile=profile,
+                    key=f"{seed}/{origin}",
+                    difficulty=rs.assigned_difficulty,
                 )
                 total_turns += result.turns_taken
                 if not result.player_won:
@@ -384,6 +396,9 @@ def run_campaign(
                     rng=rng,
                     strategy=strategy,
                     observe=watch,
+                    profile=profile,
+                    key=f"{seed}/{origin}",
+                    difficulty=rs.assigned_difficulty,
                 )
                 if not result.survived:
                     outcome = "defeat"
@@ -497,6 +512,8 @@ def run_campaign(
         )
         if drafted not in candidates:
             raise ValueError("invalid draft")
+        if enabled(profile, "energy"):
+            energy[drafted.id] = offset(drafted.base_stats[Stat.Energy])
         state.roster.append(drafted)
         state.drafted_characters.append(drafted.id)
         rng.shuffle(remaining_world_deck)

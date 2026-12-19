@@ -1,5 +1,6 @@
 """Recipient selection and resource transactions shared by both sides."""
 
+from engine.tempo import refresh
 from engine.stats import apply_stacking, calculate_stat
 from engine.turn_order import (
     CombatEntity,
@@ -186,7 +187,7 @@ def play_card(card, caster, picks, all_entities):
     return events
 
 
-def start(e, events):
+def start(e, events, profile="control"):
     eligible = apply_stacking(e.active_modifiers)
     for m in e.active_modifiers:
         if getattr(m, "periodic", False) and m in eligible and e.is_alive:
@@ -198,7 +199,7 @@ def start(e, events):
                 m.family,
             )
     if e.is_alive:
-        e.current_energy = get_current_stat(e, Stat.Energy)
+        e.current_energy = refresh(e, profile)[0]
     return e.application
 
 

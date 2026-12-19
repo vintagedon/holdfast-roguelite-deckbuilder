@@ -1,4 +1,5 @@
 import { hpEvent, grant, expire, playCard, scoped, start, targets, type StepEvent } from "./actions";
+import type { Profile } from "./tempo";
 import { propose } from "./policy";
 import { SeededRng, type RngState } from "./rng";
 import type { PlayerStrategy } from "./strategies";
@@ -58,10 +59,12 @@ export interface CombatStepperState {
   selected: Token | null;
   rng: RngState;
   invalid: number;
+  profile?: Profile; key?: string;
   environment: Environment | null;
 }
 
 interface Options {
+  profile?: Profile; key?: string; difficulty?: number;
   environment?: Environment;
   seed?: number;
   encounter?: string;
@@ -97,6 +100,7 @@ export class CombatStepper {
       cutoff: 0,
       selected: null,
       invalid: 0,
+      ...(opts.profile && opts.profile!=="control" && {profile:opts.profile,key:opts.key??""}),
       environment: structuredClone(opts.environment ?? null),
     };
     if (opts.region_modifiers) scoped(entities, opts.region_modifiers, "region", "terrain");
@@ -316,7 +320,7 @@ export class CombatStepper {
       s.turn++;
       events.push({ type: "turn", id: e.id });
       if ("remaining" in e) this.pulse(e, events);
-      else s.cutoff = start(e, events);
+      else s.cutoff = start(e, events,s.profile);
       if ("is_alive" in e && e.is_alive) {
         s.actor = e.id;
         if (!project) drawCards(e, HAND_SIZE, this.rng);

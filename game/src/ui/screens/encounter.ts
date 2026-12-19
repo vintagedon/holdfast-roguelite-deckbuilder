@@ -137,7 +137,7 @@ export const encounterScreen: ScreenDefinition = {
               "/" +
               units(maximumHp(e)) +
               " · Energy " +
-              units(e.current_energy)
+              units(e.current_energy) + " · Speed " + units(getCurrentStat(e,Stat.Speed)) + " (base " + units(e.base_stats.Speed) + ")"
             : " · fallen"),
       ),
     );

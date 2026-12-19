@@ -20,7 +20,7 @@ export const partySelectScreen: ScreenDefinition = {
         else ids.splice(ids.indexOf(c.id), 1);
         update();
       };
-      row.append(check, " " + c.name + " · " + c.id + " · " + c.base_stats.HP / STAT_SCALE + " HP");
+      row.append(check, " " + c.name + " · " + c.id + " · " + c.base_stats.HP / STAT_SCALE + " HP · " + s.deploymentEnergy(c.id)/STAT_SCALE + " Energy");
       return row;
     });
     const panel = makePanel({

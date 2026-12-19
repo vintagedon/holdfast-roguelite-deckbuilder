@@ -68,7 +68,20 @@ def pulse(clock, entities, events):
 
 
 class Battle:
-    def __init__(self, party, enemies, cards, rng, enemy_cards=None, environment=None):
+    def __init__(
+        self,
+        party,
+        enemies,
+        cards,
+        rng,
+        enemy_cards=None,
+        environment=None,
+        profile="control",
+        key="",
+        difficulty=1,
+    ):
+        self.profile = profile
+        self.key = key
         self.environment = environment
         self.entities = party + enemies
         if len({e.id for e in self.entities}) != len(self.entities):
@@ -180,7 +193,7 @@ class Battle:
             if self.environment is e:
                 pulse(e, self.entities, events)
             else:
-                self.cutoff = start(e, events)
+                self.cutoff = start(e, events, self.profile)
             if e is not self.environment and e.is_alive:
                 self.active = e
                 draw_cards(e, HAND_SIZE, self.rng)

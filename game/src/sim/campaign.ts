@@ -8,6 +8,7 @@ import {
   type EventResult,
   type HazardResult,
 } from "./encounters";
+import {configure, enabled, offset, type Profile} from "./tempo";
 import { generateCharacter, generateRegion } from "./generation";
 import { SeededRng } from "./rng";
 import { createStrategy, type PlayerStrategy, type StrategyCampaignState } from "./strategies";
@@ -143,6 +144,7 @@ export function initialize(
   data: GameData,
   rng: SeededRng,
   enemyRegistry: Map<string, Enemy>,
+  profile:Profile="control",
 ) {
   for (let difficulty = 1; difficulty <= 6; difficulty++) {
     const region = generateRegion(rng, difficulty, pool(data), data.flavor, {
@@ -150,6 +152,7 @@ export function initialize(
       cardsById: data.cards_by_id,
     });
     region.id = `region-${difficulty}`;
+    configure(region,enemyRegistry,profile,state.seed);
     state.region_states.push({
       region,
       conquered: false,
@@ -174,7 +177,7 @@ export function initialRecord(state: CampaignState, data: GameData) {
     world: data.world_deck.map((w) => w.id),
   };
 }
-export function deploy(state: CampaignState, region: RegionState, ids: string[], data: GameData) {
+export function deploy(state: CampaignState, region: RegionState, ids: string[], data: GameData, energy:Record<string,number>={}) {
   if (!ids.length || ids.length > partySize(state) || new Set(ids).size !== ids.length)
     throw new Error("invalid party");
   const party = ids.map((id) => {
@@ -186,6 +189,7 @@ export function deploy(state: CampaignState, region: RegionState, ids: string[],
       state.active_outpost_upgrades.flatMap((o) => o.effects),
     );
     e.card_pool = pool(data);
+    e.base_stats.Energy += energy[id]??0;
     return e;
   });
   scoped(party, region.region.modifier_stack, "region", region.region.id);
@@ -239,6 +243,7 @@ export function recruit(data: GameData, rng: SeededRng, turn: number) {
 }
 
 export interface BatchOptions {
+  profile?:Profile;
   trace?: unknown[];
   auditPolicy?: boolean;
   choosePlay?: import("./encounters").BattleOptions["choosePlay"];
@@ -273,7 +278,10 @@ export function runCampaign(
   };
   let total = 0,
     spent = 0;
-  initialize(state, data, rng, registry);
+  const profile=options.profile??"control";
+  initialize(state, data, rng, registry,profile);
+  const energy:Record<string,number>={};
+  if(enabled(profile,"energy")) for(const c of state.roster) energy[c.id]=offset(c.base_stats.Energy);
   const initial = initialRecord(state, data);
   record({ kind: "begin", seed }, initial);
   while (!state.game_over && state.turn_number < (options.limit ?? 6) && !state.victory) {
@@ -291,12 +299,13 @@ export function runCampaign(
     order.push(region);
     record({ kind: "region", region });
     const ids = strategy.selectParty(state, data, rs).map((c) => c.id);
-    let party = deploy(state, rs, ids, data);
+    let party = deploy(state, rs, ids, data,energy);
     record({ kind: "party", ids }, { actors: party.map(actorRecord) });
     for (const [i, enc] of rs.region.encounters.entries()) {
       const origin = region + "/" + i;
       const opts: import("./encounters").BattleOptions = {
         rng,
+        profile,key:seed+"/"+origin,difficulty:rs.assigned_difficulty,
         choosePlay: options.choosePlay,
         enemyCards: data.cards_by_id,
         player_strategy: strategy,
@@ -347,6 +356,7 @@ export function runCampaign(
     const candidates = recruit(data, rng, state.turn_number);
     const chosen = strategy.selectDraftedCharacter(candidates, state);
     if (!candidates.includes(chosen)) throw new Error("invalid draft");
+    if(enabled(profile,"energy")) energy[chosen.id]=offset(chosen.base_stats.Energy);
     state.roster.push(chosen);
     state.drafted_characters.push(chosen.id);
     rng.shuffle(remaining);

@@ -1,3 +1,4 @@
+import { refresh, type Profile } from "./tempo";
 import { applyStacking, calculateStat } from "./stats";
 import { changeHp, costRaw, getCurrentStat, replaceModifiers } from "./turnOrder";
 import {
@@ -197,13 +198,13 @@ export function playCard(card: Card, caster: Entity, picks: Entity[], entities: 
   return structuredClone(events);
 }
 
-export function start(e: Entity, events: StepEvent[]) {
+export function start(e: Entity, events: StepEvent[], profile:Profile="control") {
   const eligible = applyStacking(e.active_modifiers);
   for (const m of e.active_modifiers) {
     if (e.is_alive && m.periodic && eligible.includes(m))
       hpEvent(e, m.operation === Op.FLAT_ADD ? m.value : -m.value, events, "tick", m.family!);
   }
-  if (e.is_alive) e.current_energy = getCurrentStat(e, Stat.Energy);
+  if (e.is_alive) e.current_energy = refresh(e,profile);
   return e.application ?? 0;
 }
 
