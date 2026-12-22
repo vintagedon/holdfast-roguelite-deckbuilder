@@ -74,11 +74,18 @@ Each milestone is specified as an [OpenSpec](https://github.com/Fission-AI/OpenS
 | M4a: TS Resolver Port | ✅ Complete | Browser-safe TypeScript simulation package + parity tests |
 | M4b-GUI: GameUI Frontend Shell | ✅ Complete | Full-DOM GameUI dark-fantasy shell, vanilla screen router, placeholder screens, Playwright baselines |
 | M4b-GUI-06: Card System Rewrite | ✅ Complete | Frozen adapter contract, tall five-layer mixed SVG/PNG art, Runic card backs, full 21-card contact sheet, build/publish hardening |
-| M4b-GUI-04: Combat Screen | ⬜ Next | Compose the finished card system into the stepper-driven combat surface after operator approval |
-| M4b-GUI-05: Flow Screens | ⬜ Queued | Complete the remaining campaign-flow screens after combat |
+| 07a Mechanics repair | ✅ Complete | Repaired rules, campaign continuity, save and restore, and parity |
+| 07b Combat tempo | Opt-in | Tempo profiles for review in development builds. The 07a rules stay the default |
+| 08a Cards and motion | Under review | Adapt Deck Manager's Alchemy cards behind the existing card API |
+| 08b Combat integration | Under review | Replace the parked 04 plan with Battle Foundry presentation, hand interaction and targeting |
+| 05 Flow screens | Parked | Complete the remaining campaign-flow screens after combat |
 | M6: Visual Polish | ⬜ Planned | Asset integration, animations, effects |
 
-**367 simulation tests and 101 frontend tests passing**, plus 8 Playwright dark-fantasy baselines and the production build-output gate. Run `pytest simulation/tests/ -v` from repo root and `npm test` from `game/`.
+**Tests on ml01a, December 22, 2026.** All 408 simulation tests and 146 frontend tests pass. Run `pytest simulation/tests/ -v` from repo root and `npm test` from `game/`.
+
+The browser runs live campaigns through review screens, with a DEV-only card gallery. The December 12 [application and spec review](docs/2026-12-12-app-and-spec-review.md) extends the [pickup findings](docs/2026-11-07-pickup-review.md) with targeting, effect resolution and cross-engine discrepancies. The historical balance figures below need reassessment after repair. The [chosen presentation](docs/2026-12-08-deckbuilder-ui-review.md#operator-direction-production-bundle-as-the-base) uses the owned HTML5 Card Game Production Bundle with Deck Manager's Alchemy cards. Implementation and visual acceptance remain pending.
+
+The restored local-network preview is [holdfast.donfather.site](https://holdfast.donfather.site/). From this checkout, run `cd game && npm run prepare:public`, then `./publish.sh` from the repository root to build and publish into `/opt/agents/nginx/www/holdfast`. The migrated local lockfile is currently ignored by Git; use `npm ci` when it is present, or `npm install` on a fresh clone. Tracking the lockfile is a follow-up reproducibility item.
 
 ### M3d Balance Results (5000 seeds x 3 strategies)
 

@@ -40,6 +40,11 @@ docs/
 | [07a-engine-handoff.md](07a-engine-handoff.md) | Local replay, commands, v2 saves and world behavior | Delivery review |
 | [game-design-document.md](game-design-document.md) | Complete game design spec — mechanics, systems, architecture, pitfalls | Includes 07a rules |
 | Historical research (outside this checkout) | Gemini Deep Research output — code samples, card examples, simulation framework | Reference material |
+| [2026-11-07-pickup-review.md](2026-11-07-pickup-review.md) | ML01a hosting, fresh verification, confirmed gameplay defects and resume discussion | Review |
+| [2026-11-07-asset-review.md](2026-11-07-asset-review.md) | Template Foundry inventory and verified integration shortlist | Review |
+| [2026-12-08-deckbuilder-ui-review.md](2026-12-08-deckbuilder-ui-review.md) | Refreshed asset paths, targeting/hand demos, free kit and GitHub interaction donors | Review |
+| [2026-12-12-app-and-spec-review.md](2026-12-12-app-and-spec-review.md) | Gameplay and browser reproductions, asset verification and proposed revisions to 07, 08a and 08b | Review |
+| [2026-11-07-review-probes.ts](2026-11-07-review-probes.ts) | Read-only reproductions for the pickup findings | Review evidence |
 
 ---
 
