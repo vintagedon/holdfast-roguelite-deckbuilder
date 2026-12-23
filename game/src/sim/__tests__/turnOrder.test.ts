@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { drawCards, discardCard, discardHand, initializeDeck, processTurnStart, tickUntilNextTurn } from "../turnOrder";
+import { start, expire } from "../actions";
+import { drawCards, discardCard, discardHand, initializeDeck, tickUntilNextTurn } from "../turnOrder";
 import { AiHeuristic, Operation, Stacking, Stat, Target, type Card, type CombatEntity } from "../types";
 import { SeededRng } from "../rng";
 
@@ -16,7 +17,7 @@ const entity = (id: string, speed: number, ct = 0): CombatEntity => ({
   current_energy: 0,
   draw_pile: [],
   hand: [],
-  discard_pile: []
+  discard_pile: [],
 });
 
 const card = (id: string, copies: number): Card => ({
@@ -27,7 +28,7 @@ const card = (id: string, copies: number): Card => ({
   tags: [],
   deck_copies: copies,
   upgrade_tier: 0,
-  upgrade_paths: {}
+  upgrade_paths: {},
 });
 
 describe("turn order", () => {
@@ -39,19 +40,24 @@ describe("turn order", () => {
     expect(b.ct).toBe(20_000);
   });
 
-  it("decrements and expires modifiers before refreshing energy", () => {
+  it("expires modifiers after their final energy refresh", () => {
     const e = entity("e", 50_000);
-    e.active_modifiers = [{
-      stat: Stat.Energy,
-      operation: Operation.FLAT_ADD,
-      value: 2_000,
-      duration: 1,
-      target: Target.SELF,
-      stacking: Stacking.stack,
-      tags: []
-    }];
-    const logs = processTurnStart(e, 1);
-    expect(logs).toEqual(["e: 1 modifier(s) expired"]);
+    e.active_modifiers = [
+      {
+        stat: Stat.Energy,
+        operation: Operation.FLAT_ADD,
+        value: 2_000,
+        duration: 1,
+        target: Target.SELF,
+        stacking: Stacking.stack,
+        tags: [],
+      },
+    ];
+    const cutoff = start(e, []);
+    expect(e.current_energy).toBe(5000);
+    expire(e, cutoff, []);
+    expect(e.active_modifiers).toEqual([]);
+    start(e, []);
     expect(e.current_energy).toBe(3_000);
   });
 

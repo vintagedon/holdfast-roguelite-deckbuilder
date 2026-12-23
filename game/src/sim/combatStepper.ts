@@ -1,336 +1,429 @@
-import { applyStacking } from "./stats";
+import { hpEvent, grant, expire, playCard, scoped, start, targets, type StepEvent } from "./actions";
+import { deal, reserve, project as forecast, reason, type Plan } from "./plans";
+import { enabled, type Profile } from "./tempo";
+import * as puzzle from "./hazard";
+import { publicEvents } from "./public";
+import { propose } from "./policy";
 import { SeededRng, type RngState } from "./rng";
-import { discardCard, discardHand, drawCards, getCurrentStat, initializeDeck, processTurnStart, tickUntilNextTurn } from "./turnOrder";
-import { COMBAT_TURN_CAP, HAND_SIZE, Operation, STAT_SCALE, Stat, Target, type Card, type CombatEntity, type Modifier } from "./types";
+import type { PlayerStrategy } from "./strategies";
+import {
+  type Environment,
+  getCurrentStat,
+  replaceModifiers,
+  costRaw,
+  discardHand,
+  drawCards,
+  initializeDeck,
+  tickUntilNextTurn,
+} from "./turnOrder";
+import {
+  Stat,
+  Operation,
+  COMBAT_TURN_CAP,
+  HAND_SIZE,
+  type Card,
+  type CombatEntity as Entity,
+  type Modifier,
+} from "./types";
 
-export enum CombatStepperStatus {
-  INIT = "INIT",
-  TICKING = "TICKING",
-  PLAYER_SELECT_CARD = "PLAYER_SELECT_CARD",
-  PLAYER_SELECT_TARGET = "PLAYER_SELECT_TARGET",
-  PLAYER_CONFIRM_END_TURN = "PLAYER_CONFIRM_END_TURN",
-  RESOLVING_CARD = "RESOLVING_CARD",
-  ENEMY_TURN = "ENEMY_TURN",
-  COMBAT_WON = "COMBAT_WON",
-  COMBAT_LOST = "COMBAT_LOST",
-  COMBAT_TIMEOUT = "COMBAT_TIMEOUT"
+export type { StepEvent };
+export type Play = { kind: "play"; slot: number; copy: string; target: string | null };
+export type Decision = { kind: "brace"; target: string } | { kind: "impact" } | Play | { kind: "advance" } | { kind: "end" };
+export type Token = Readonly<{
+  encounter: string;
+  revision: number;
+  actor: string | null;
+  slot?: number;
+  copy?: string;
+}>;
+export type Rejection =
+  | "missing"
+  | "foreign"
+  | "stale"
+  | "phase"
+  | "range"
+  | "unaffordable"
+  | "target"
+  | "dead"
+  | "selection"
+  | "terminal";
+export type Receipt = { ok: false; reason: Rejection; events: [] } | { ok: true; events: StepEvent[] };
+export const reject = (reason: Rejection): Receipt => ({ ok: false, reason, events: [] });
+export type Outcome = "victory" | "defeat" | "timeout";
+type Cards = Record<string, Card>;
+export interface CombatStepperState {
+  encounter: string;
+  revision: number;
+  turn: number;
+  entities: Entity[];
+  actor: string | null;
+  outcome: Outcome | null;
+  cutoff: number;
+  selected: Token | null;
+  rng: RngState;
+  invalid: number;
+  hazard?: ReturnType<typeof puzzle.setup>;
+  plans?: Record<string, Plan>; forced?: Play | null;
+  profile?: Profile; key?: string;
+  environment: Environment | null;
 }
 
-export type StepEvent =
-  | { type: "TURN_STARTED"; entityId: string; turnNumber: number }
-  | { type: "HAND_DRAWN"; entityId: string; cardIds: string[] }
-  | { type: "CARD_PLAYED"; casterId: string; cardId: string; targetIds: string[]; energyCost: number }
-  | { type: "TARGET_DAMAGED"; entityId: string; amount: number; newHp: number; isDead: boolean }
-  | { type: "TARGET_HEALED"; entityId: string; amount: number; newHp: number }
-  | { type: "MODIFIER_APPLIED"; entityId: string; modifier: Modifier }
-  | { type: "MODIFIER_EXPIRED"; entityId: string; count: number }
-  | { type: "CARD_DISCARDED"; entityId: string; cardId: string }
-  | { type: "ENTITY_DIED"; entityId: string }
-  | { type: "COMBAT_ENDED"; playerWon: boolean; survivors: string[] };
-
-export interface StepResult {
-  status: CombatStepperStatus;
-  events: StepEvent[];
-  activeEntityId: string | null;
-  message?: string;
-}
-
-export interface CombatStepperOptions {
+interface Options {
+  profile?: Profile; key?: string; difficulty?: number;
+  environment?: Environment;
   seed?: number;
-  rngState?: RngState;
+  encounter?: string;
+  rng?: SeededRng;
+  enemyCards?: Cards;
   region_modifiers?: Modifier[];
   world_modifiers?: Modifier[];
 }
 
-export interface CombatStepperState {
-  status: CombatStepperStatus;
-  entities: CombatEntity[];
-  turnNumber: number;
-  activeEntityId: string | null;
-  selectedCardIndex: number | null;
-  rng: RngState;
-}
-
-function cloneEntity(entity: CombatEntity): CombatEntity {
-  return {
-    ...entity,
-    base_stats: { ...entity.base_stats },
-    active_modifiers: entity.active_modifiers.map((modifier) => ({ ...modifier, tags: [...modifier.tags] })),
-    card_pool: [...entity.card_pool],
-    draw_pile: [...entity.draw_pile],
-    hand: [...entity.hand],
-    discard_pile: [...entity.discard_pile]
-  };
-}
-
-function display(value: number): number {
-  return Math.floor(value / STAT_SCALE);
-}
-
-function rngState(rng: SeededRng): RngState {
-  const state = rng.getState();
-  return { ...state, mt: state.mt.map((value) => value >>> 0) };
-}
-
-function damageScore(card: Card): number {
-  return card.effects
-    .filter((effect) => effect.stat === Stat.HP && effect.operation === Operation.FLAT_SUB)
-    .reduce((sum, effect) => sum + effect.value, 0);
-}
-
-function hasTarget(card: Card, target: Target): boolean {
-  return card.effects.some((effect) => effect.target === target);
-}
-
 export class CombatStepper {
-  private status: CombatStepperStatus;
-  private entities: CombatEntity[];
-  private readonly cardsById: Record<string, Card>;
-  private readonly rng: SeededRng;
-  private turnNumber;
-  private activeEntityId: string | null;
-  private selectedCardIndex: number | null;
+  private s: Omit<CombatStepperState, "rng">;
+  private rng: SeededRng;
+  private enemyCards: Cards;
+  private issued = new WeakSet<Token>();
 
-  constructor(party: CombatEntity[], enemies: CombatEntity[], cardsById: Record<string, Card>, options: CombatStepperOptions = {}) {
-    this.status = CombatStepperStatus.INIT;
-    this.entities = [...party, ...enemies].map(cloneEntity);
-    this.cardsById = cardsById;
-    this.rng = new SeededRng(options.seed ?? 1);
-    if (options.rngState) this.rng.setState(options.rngState);
-    this.turnNumber = 0;
-    this.activeEntityId = null;
-    this.selectedCardIndex = null;
-    this.applyOpeningModifiers([...(options.region_modifiers ?? []), ...(options.world_modifiers ?? [])]);
-    for (const entity of this.entities) {
-      entity.current_energy = getCurrentStat(entity, Stat.Energy);
-      if (entity.draw_pile.length === 0 && entity.hand.length === 0 && entity.discard_pile.length === 0) {
-        initializeDeck(entity, cardsById, this.rng);
-      }
-    }
-  }
-
-  snapshot(): { status: CombatStepperStatus; entities: CombatEntity[]; turnNumber: number; activeEntityId: string | null } {
-    return {
-      status: this.status,
-      entities: this.entities.map(cloneEntity),
-      turnNumber: this.turnNumber,
-      activeEntityId: this.activeEntityId
+  constructor(
+    party: Entity[],
+    enemies: Entity[],
+    private cards: Cards,
+    opts: Options = {},
+  ) {
+    this.rng = opts.rng ?? new SeededRng(opts.seed ?? 0);
+    this.enemyCards = opts.enemyCards ?? cards;
+    const entities = structuredClone([...party, ...enemies]);
+    if (new Set(entities.map((e) => e.id)).size !== entities.length) throw new Error("duplicate actor");
+    this.s = {
+      encounter: opts.encounter ?? "battle",
+      revision: 0,
+      turn: 0,
+      entities,
+      actor: null,
+      outcome: null,
+      cutoff: 0,
+      selected: null,
+      invalid: 0,
+      ...(opts.profile && opts.profile !== "control" && { profile: opts.profile, key: opts.key ?? "" }),
+      environment: structuredClone(opts.environment ?? null),
     };
+    if (opts.region_modifiers) scoped(entities, opts.region_modifiers, "region", "terrain");
+    if (opts.world_modifiers) scoped(entities, opts.world_modifiers, "world", "deck");
+    for (const e of entities) {
+      e.ct = e.current_energy = 0;
+      e.hand_slots = [];
+      initializeDeck(e, e.is_alive ? (e.is_player ? cards : this.enemyCards) : {}, this.rng, true);
+    }
+    if (this.s.environment && enabled(this.s.profile ?? "control", "tempo"))
+      this.s.hazard = puzzle.setup(this.s.key!, opts.difficulty ?? 1, this.s.environment, entities);
+    this.check([]);
+    if (enabled(this.s.profile ?? "control", "plans")) {
+      this.s.forced = null;
+      this.s.plans = {};
+      for (const e of entities) if (!e.is_player && e.is_alive && !this.outcome)
+        this.s.plans[e.id] = reserve(this.s, e, this.enemyCards);
+    }
   }
 
-  advance(): StepResult {
-    const ended = this.checkEnd();
-    if (ended) return ended;
-    if (this.turnNumber >= COMBAT_TURN_CAP) {
-      this.status = CombatStepperStatus.COMBAT_TIMEOUT;
-      return this.result([]);
-    }
-
-    this.status = CombatStepperStatus.TICKING;
-    const actor = tickUntilNextTurn(this.entities);
-    this.activeEntityId = actor.id;
-    this.turnNumber += 1;
-    const events = this.turnStartEvents(actor);
-    if (!actor.is_alive) return this.advance();
-
-    discardHand(actor);
-    const drawn = drawCards(actor, HAND_SIZE, this.rng);
-    events.push({ type: "HAND_DRAWN", entityId: actor.id, cardIds: drawn });
-    if (actor.is_player) {
-      this.status = CombatStepperStatus.PLAYER_SELECT_CARD;
-      return this.result(events);
-    }
-
-    this.status = CombatStepperStatus.ENEMY_TURN;
-    while (actor.is_alive && this.opponents(actor).some((entity) => entity.is_alive)) {
-      const play = this.pickEnemyPlay(actor);
-      if (!play) break;
-      events.push(...this.resolveCard(actor, play.card, play.targets));
-    }
-    const end = this.checkEnd();
-    if (end) return { ...end, events: [...events, ...end.events] };
-    return this.result(events);
+  get encounterId() {
+    return this.s.encounter;
+  }
+  get revision() {
+    return this.s.revision;
+  }
+  get outcome() {
+    return this.s.outcome;
+  }
+  get turn() {
+    return this.s.turn;
+  }
+  get currentActor() {
+    return this.s.actor;
+  }
+  get selection() {
+    return this.s.selected;
+  }
+  get invalidProposals() {
+    return this.s.invalid;
+  }
+  private get actor() {
+    return this.s.entities.find((e) => e.id === this.s.actor);
+  }
+  private card(copy: string) {
+    return (this.actor!.is_player ? this.cards : this.enemyCards)[copy.split("#")[0]];
   }
 
-  selectCard(cardIndex: number): StepResult {
-    const actor = this.activeActor();
-    if (!actor || !actor.is_player || this.status !== CombatStepperStatus.PLAYER_SELECT_CARD) {
-      return this.result([], "No player is selecting a card.");
-    }
-    const cardId = actor.hand[cardIndex];
-    const card = cardId ? this.cardsById[cardId] : undefined;
-    if (!card) return this.result([], "Invalid card.");
-    if (actor.current_energy < card.energy_cost) return this.result([], `${card.name} is not affordable.`);
-    this.selectedCardIndex = cardIndex;
-    if (this.needsTarget(card)) {
-      this.status = CombatStepperStatus.PLAYER_SELECT_TARGET;
-      return this.result([]);
-    }
-    const events = this.resolveCard(actor, card, this.autoTargets(actor, card));
-    this.selectedCardIndex = null;
-    const end = this.checkEnd();
-    if (end) return { ...end, events: [...events, ...end.events] };
-    this.status = CombatStepperStatus.PLAYER_SELECT_CARD;
-    return this.result(events);
+  forecasts() {
+    return Object.keys(this.s.plans ?? {}).map(id => forecast(this.s, id, this.enemyCards));
   }
-
-  selectTarget(targetId: string): StepResult {
-    const actor = this.activeActor();
-    if (!actor || this.status !== CombatStepperStatus.PLAYER_SELECT_TARGET || this.selectedCardIndex === null) {
-      return this.result([], "No card is waiting for a target.");
-    }
-    const target = this.entities.find((entity) => entity.id === targetId && entity.is_alive);
-    const card = this.cardsById[actor.hand[this.selectedCardIndex]];
-    if (!target || !card) return this.result([], "Invalid target.");
-    const events = this.resolveCard(actor, card, [target]);
-    this.selectedCardIndex = null;
-    const end = this.checkEnd();
-    if (end) return { ...end, events: [...events, ...end.events] };
-    this.status = CombatStepperStatus.PLAYER_SELECT_CARD;
-    return this.result(events);
+  revealable() {
+    const plans = this.s.plans ?? {};
+    return Object.values(plans).some(p => p.shown) ? [] : Object.keys(plans);
   }
-
-  endTurn(): StepResult {
-    const actor = this.activeActor();
-    if (actor) discardHand(actor);
-    this.selectedCardIndex = null;
-    return this.advance();
+  reveal(id: string, token: Token): Receipt {
+    if (!this.issued.has(token) || token.revision !== this.revision) return reject("stale");
+    if (!this.revealable().includes(id) || this.selection) return reject("phase");
+    this.s.plans![id].shown = true;
+    this.s.revision++;
+    return { ok: true, events: [] };
   }
-
+  snapshot() {
+    return structuredClone(this.s);
+  }
   toJSON(): CombatStepperState {
-    return {
-      status: this.status,
-      entities: this.entities.map(cloneEntity),
-      turnNumber: this.turnNumber,
-      activeEntityId: this.activeEntityId,
-      selectedCardIndex: this.selectedCardIndex,
-      rng: rngState(this.rng)
-    };
+    return { ...this.snapshot(), rng: this.rng.getState() };
+  }
+  static fromJSON(data: CombatStepperState, cards: Cards, enemyCards = cards, rng?: SeededRng) {
+    const step = new CombatStepper([], [], cards, { enemyCards, rng });
+    const { rng: state, ...s } = structuredClone(data);
+    step.s = s;
+    step.rng.setState(state);
+    if (s.selected) s.selected = step.capture(s.selected.slot);
+    return step;
   }
 
-  static fromJSON(state: CombatStepperState, cardsById: Record<string, Card>): CombatStepper {
-    const party = state.entities.filter((entity) => entity.is_player);
-    const enemies = state.entities.filter((entity) => !entity.is_player);
-    const stepper = new CombatStepper(party, enemies, cardsById, { rngState: state.rng });
-    stepper.entities = state.entities.map(cloneEntity);
-    stepper.status = state.status;
-    stepper.turnNumber = state.turnNumber;
-    stepper.activeEntityId = state.activeEntityId;
-    stepper.selectedCardIndex = state.selectedCardIndex;
-    stepper.rng.setState(state.rng);
-    return stepper;
+  capture(slot?: number): Token {
+    const actor = this.actor;
+    const copy = actor?.hand[actor.hand_slots!.indexOf(slot ?? -1)];
+    const token = Object.freeze({
+      encounter: this.encounterId,
+      revision: this.revision,
+      actor: this.currentActor,
+      ...(slot === undefined ? {} : { slot, copy }),
+    });
+    this.issued.add(token);
+    return token;
+  }
+  private validate(token: Token | undefined, play = false): Rejection | null {
+    if (!token) return "missing";
+    if (!this.issued.has(token)) return "foreign";
+    if (token.revision !== this.revision || token.actor !== this.currentActor) return "stale";
+    if (this.outcome) return "terminal";
+    const e = this.actor;
+    if (!e?.is_player) return "phase";
+    if (!e.is_alive) return "dead";
+    if (!play) return token.slot === undefined ? null : "range";
+    if (!token.copy) return "range";
+    if (costRaw(this.card(token.copy)) > e.current_energy) return "unaffordable";
+    return null;
+  }
+  legal(): Decision[] {
+    const e = this.actor;
+    if (this.outcome) return [];
+    if (!e) return [{ kind: this.s.hazard && !this.s.hazard.queue.length ? "impact" : "advance" }];
+    const plays: Play[] = e.hand.flatMap((copy, i) =>
+      targets(this.card(copy), e, this.s.entities).map((t) => ({
+        kind: "play" as const,
+        slot: e.hand_slots![i],
+        copy,
+        target: t?.id ?? null,
+      })),
+    );
+    const legal: Decision[] = [...plays];
+    if (this.s.hazard && !this.s.hazard.played) for (const a of this.s.entities)
+      if (a.is_alive) legal.push({ kind: "brace", target: a.id });
+    return [...legal, { kind: "end" }];
+  }
+  wounds(cmd?: Decision) {
+    if (!this.s.hazard) return [];
+    return puzzle.forecast(this.s, this.cards, cmd);
+  }
+  brace(token: Token, target: string): Receipt {
+    const why = this.validate(token);
+    if (why) return reject(why);
+    if (this.selection || !this.legal().some(c => c.kind === "brace" && c.target === target)) return reject("target");
+    return this.commit({ kind: "brace", target });
+  }
+  getLegalTargets(token?: Token): (string | null)[] {
+    if (this.validate(token, true)) return [];
+    return this.legal().flatMap((p) => (p.kind === "play" && p.copy === token!.copy ? [p.target] : []));
+  }
+  selectCard(token?: Token): Receipt {
+    const reason = this.validate(token, true);
+    if (reason) return reject(reason);
+    if (!this.getLegalTargets(token).length) return reject("target");
+    this.s.selected = token!;
+    return { ok: true, events: [] };
+  }
+  cancelSelection() {
+    this.s.selected = null;
+  }
+  playCard(token?: Token, target: string | null = null): Receipt {
+    const reason = this.validate(token, true);
+    if (reason) return reject(reason);
+    if (this.selection && token !== this.selection) return reject("selection");
+    if (target && this.s.entities.some((e) => e.id === target && !e.is_alive)) return reject("dead");
+    if (!this.getLegalTargets(token).includes(target)) return reject("target");
+    return this.commit({ kind: "play", slot: token!.slot!, copy: token!.copy!, target });
+  }
+  previewPlay(token?: Token, target: string | null = null): Receipt {
+    const reason = this.validate(token, true);
+    if (reason) return reject(reason);
+    if (this.selection && token !== this.selection) return reject("selection");
+    const clone = CombatStepper.fromJSON(this.toJSON(), this.cards, this.enemyCards);
+    return clone.playCard(clone.selection ?? clone.capture(token!.slot), target);
+  }
+  endTurn(token?: Token): Receipt {
+    const reason = this.validate(token);
+    return reason ? reject(reason) : this.commit({ kind: "end" });
+  }
+  advance(): Receipt {
+    const result = this.resolveAdvance();
+    if (!result.ok || !result.events.some(e => (e.type === "draw" || e.type === "discard") &&
+      this.s.entities.some(a => !a.is_player && a.id === e.id))) return result;
+    return { ok: true, events: publicEvents(result.events) };
+  }
+  /** Privileged receipt for the campaign and batch replay. */
+  resolveAdvance(): Receipt {
+    if (this.outcome) return reject("terminal");
+    if (this.actor?.is_player) return reject("phase");
+    return this.commit(this.recommend()!);
   }
 
-  private result(events: StepEvent[], message?: string): StepResult {
-    return { status: this.status, events, activeEntityId: this.activeEntityId, message };
+  /** Project CT assuming passes. No RNG calls, draws, or card information. */
+  previewTurnOrder(count: number): string[] {
+    if (!Number.isSafeInteger(count) || count < 1 || this.outcome) return [];
+    if (this.s.hazard) return this.s.hazard.queue.slice(0, count);
+    const clone = CombatStepper.fromJSON(this.toJSON(), this.cards, this.enemyCards);
+    const result: string[] = [];
+    if (clone.actor) clone.commit({ kind: "end" }, true);
+    while (!clone.outcome && result.length < count) {
+      const receipt = clone.commit({ kind: "advance" }, true);
+      for (const ev of receipt.events) if (ev.type === "turn") result.push(ev.id);
+      if (clone.actor) clone.commit({ kind: "end" }, true);
+    }
+    return result;
   }
 
-  private activeActor(): CombatEntity | null {
-    return this.entities.find((entity) => entity.id === this.activeEntityId) ?? null;
+  recommend(strategy?: PlayerStrategy): Decision | undefined {
+    if (this.s.forced) return { ...this.s.forced };
+    const legal = this.legal();
+    if (legal.length <= 1) return legal[0];
+    if (this.s.hazard) return puzzle.best(this.s, this.cards, legal);
+    const e = this.actor!;
+    const plays = legal.filter((p): p is Play => p.kind === "play");
+    const cards = e.hand.filter((c) => plays.some((p) => p.copy === c)).map((c) => this.card(c));
+    const allies = this.s.entities.filter((a) => a.is_alive && a.is_player === e.is_player);
+    const foes = this.s.entities.filter((a) => a.is_alive && a.is_player !== e.is_player);
+    if (!foes.length) return plays[0];
+    const visible = foes.map(a => ({ ...a, card_pool: [], hand: [], hand_slots: [], draw_pile: [], discard_pile: [] }));
+    const team = allies.map(a => ({ ...a, draw_pile: [], discard_pile: [] }));
+    const proposal = propose(team.find(a => a.id === e.id)!, cards, team, visible, this.turn, strategy);
+    if (!proposal) return { kind: "end" };
+    const choices = plays.filter((p) => this.card(p.copy) === proposal[0]);
+    if (!choices.length) {
+      this.s.invalid++;
+      return { kind: "end" };
+    }
+    for (const preferred of [...proposal[1], e]) {
+      const match = choices.find((p) => p.target === preferred.id);
+      if (match) return match;
+    }
+    return choices[0];
   }
 
-  private allies(actor: CombatEntity): CombatEntity[] {
-    return this.entities.filter((entity) => entity.is_alive && entity.is_player === actor.is_player);
+  private pulse(clock: Environment, events: StepEvent[]) {
+    clock.remaining--;
+    for (const e of this.s.entities) {
+      if (!e.is_alive) continue;
+      const mods = [...e.active_modifiers];
+      for (const [i, m] of clock.terms.entries()) {
+        if (m.stat === Stat.HP && m.operation === Operation.FLAT_SUB) {
+          hpEvent(e, -Math.max(0, m.value - getCurrentStat(e, Stat.Defense)), events, "pulse", "environment");
+          if (!e.is_alive) break;
+        } else
+          events.push({
+            type: "grant",
+            id: e.id,
+            term: grant(e, mods, m, "hazard", "pulse", i, "environment"),
+          });
+      }
+      replaceModifiers(e, mods);
+    }
   }
 
-  private opponents(actor: CombatEntity): CombatEntity[] {
-    return this.entities.filter((entity) => entity.is_alive && entity.is_player !== actor.is_player);
+  private finish(events: StepEvent[]) {
+    const e = this.actor!;
+    events.push({ type: "discard", id: e.id, copies: [...e.hand] });
+    discardHand(e);
+    e.hand_slots = [];
+    expire(e, this.s.cutoff, events);
+    this.s.actor = null;
   }
 
-  private needsTarget(card: Card): boolean {
-    return card.effects.some((effect) => effect.target === Target.ENEMY_SINGLE || effect.target === Target.ALLY_SINGLE);
+  private check(events: StepEvent[]) {
+    const s = this.s;
+    if (!s.entities.some((e) => e.is_player && e.is_alive)) s.outcome = "defeat";
+    else if (s.environment) {
+      if (!s.environment.remaining) s.outcome = "victory";
+    } else if (!s.entities.some((e) => !e.is_player && e.is_alive)) s.outcome = "victory";
+    else if (!this.actor && s.turn >= COMBAT_TURN_CAP) s.outcome = "timeout";
+    if (s.outcome && this.actor) this.finish(events);
+    if (s.outcome) events.push({ type: "outcome", value: s.outcome });
   }
 
-  private autoTargets(actor: CombatEntity, card: Card): CombatEntity[] {
-    if (hasTarget(card, Target.SELF)) return [actor];
-    if (hasTarget(card, Target.ALLY_ALL)) return this.allies(actor);
-    if (hasTarget(card, Target.ENEMY_ALL)) return this.opponents(actor);
-    if (hasTarget(card, Target.GLOBAL)) return this.entities.filter((entity) => entity.is_alive);
-    if (hasTarget(card, Target.ALLY_SINGLE)) return [this.allies(actor)[0]].filter(Boolean);
-    return [this.opponents(actor)[0]].filter(Boolean);
-  }
-
-  private turnStartEvents(actor: CombatEntity): StepEvent[] {
-    const before = actor.active_modifiers.length;
-    processTurnStart(actor, this.turnNumber);
-    const events: StepEvent[] = [{ type: "TURN_STARTED", entityId: actor.id, turnNumber: this.turnNumber }];
-    const expired = Math.max(0, before - actor.active_modifiers.length);
-    if (expired > 0) events.push({ type: "MODIFIER_EXPIRED", entityId: actor.id, count: expired });
-    if (!actor.is_alive) events.push({ type: "ENTITY_DIED", entityId: actor.id });
-    return events;
-  }
-
-  private pickEnemyPlay(actor: CombatEntity): { card: Card; targets: CombatEntity[] } | null {
-    const living = this.opponents(actor);
-    const affordable = actor.hand.map((id) => this.cardsById[id]).filter((card): card is Card => Boolean(card) && card.energy_cost <= actor.current_energy);
-    if (living.length === 0 || affordable.length === 0) return null;
-    const card = affordable.reduce((best, current) => damageScore(current) > damageScore(best) ? current : best);
-    const targets = hasTarget(card, Target.ENEMY_ALL) ? living : [living.reduce((low, current) => getCurrentStat(current, Stat.HP) < getCurrentStat(low, Stat.HP) ? current : low)];
-    return { card, targets };
-  }
-
-  private resolveCard(caster: CombatEntity, card: Card, selectedTargets: CombatEntity[]): StepEvent[] {
-    if (caster.current_energy < card.energy_cost) return [];
-    const events: StepEvent[] = [{ type: "CARD_PLAYED", casterId: caster.id, cardId: card.id, targetIds: selectedTargets.map((target) => target.id), energyCost: card.energy_cost }];
-    caster.current_energy -= card.energy_cost;
-    const casterPower = getCurrentStat(caster, Stat.Power);
-
-    for (const effect of card.effects) {
-      const targets = this.effectTargets(effect, caster, selectedTargets);
-      for (const target of targets) {
-        if (!target.is_alive) continue;
-        const beforeHp = target.base_stats[Stat.HP];
-        if (effect.operation === Operation.FLAT_SUB && effect.stat === Stat.HP && effect.duration === 0) {
-          const actualDamage = Math.max(0, effect.value + casterPower - getCurrentStat(target, Stat.Defense));
-          target.base_stats[Stat.HP] -= actualDamage;
-          if (target.base_stats[Stat.HP] <= 0) target.is_alive = false;
-          events.push({ type: "TARGET_DAMAGED", entityId: target.id, amount: display(beforeHp - target.base_stats[Stat.HP]), newHp: display(target.base_stats[Stat.HP]), isDead: !target.is_alive });
-          if (!target.is_alive) events.push({ type: "ENTITY_DIED", entityId: target.id });
-        } else if (effect.duration === 0) {
-          if (effect.operation === Operation.FLAT_ADD) target.base_stats[effect.stat] += effect.value;
-          if (effect.operation === Operation.FLAT_SUB) {
-            target.base_stats[effect.stat] -= effect.value;
-            if (effect.stat !== Stat.HP) target.base_stats[effect.stat] = Math.max(0, target.base_stats[effect.stat]);
-          }
-          if (effect.stat === Stat.HP && target.base_stats[Stat.HP] > beforeHp) {
-            events.push({ type: "TARGET_HEALED", entityId: target.id, amount: display(target.base_stats[Stat.HP] - beforeHp), newHp: display(target.base_stats[Stat.HP]) });
-          }
-        } else {
-          target.active_modifiers = applyStacking([...target.active_modifiers, effect]);
-          events.push({ type: "MODIFIER_APPLIED", entityId: target.id, modifier: effect });
+  private commit(cmd: Decision, project = false): Receipt {
+    const s = this.s;
+    const events: StepEvent[] = [];
+    const prior = this.actor;
+    if (s.plans) s.forced = null;
+    s.selected = null;
+    if (cmd.kind === "impact") puzzle.impact(s, this.cards, events);
+    else if (cmd.kind === "brace") {
+      puzzle.brace(this.actor!, s.entities.find(e => e.id === cmd.target)!, events);
+      this.finish(events);
+    } else if (cmd.kind === "advance") {
+      const next = s.hazard?.queue.shift();
+      if (s.hazard) s.hazard.played = false;
+      const e = next ? s.entities.find(a => a.id === next)! : tickUntilNextTurn(s.entities, s.environment);
+      s.turn++;
+      events.push({ type: "turn", id: e.id });
+      if ("remaining" in e) this.pulse(e, events);
+      else s.cutoff = start(e, events, s.profile);
+      if ("is_alive" in e && e.is_alive) {
+        s.actor = e.id;
+        const plan = s.plans?.[e.id];
+        if (!project && plan) {
+          delete s.plans![e.id];
+          deal(e, plan);
+          let why = plan.broken ?? reason(e, plan.play, s.entities, this.enemyCards);
+          if (!why && !plan.play && this.legal().length > 1) why = "new options";
+          s.forced = why ? null : plan.play;
+          events.push({ type: "intent", id: e.id, value: why ?? (s.forced ? "committed" : "pass") });
+        } else if (!project) drawCards(e, HAND_SIZE, this.rng);
+        e.hand_slots = e.hand.map((_, i) => i);
+        events.push({ type: "draw", id: e.id, copies: [...e.hand] });
+      }
+    } else if (cmd.kind === "play") {
+      const e = this.actor!;
+      if (s.hazard) s.hazard.played = true;
+      const idx = e.hand_slots!.indexOf(cmd.slot);
+      const picks = s.entities.filter((a) => a.id === cmd.target);
+      events.push(...playCard(this.card(cmd.copy), e, picks, s.entities));
+      e.discard_pile.push(...e.hand.splice(idx, 1));
+      e.hand_slots!.splice(idx, 1);
+      events.push({ type: "discard", id: e.id, copies: [cmd.copy] });
+      if (!e.is_alive) this.finish(events);
+    } else this.finish(events);
+    if (s.hazard) s.hazard.queue = s.entities.filter(a => a.is_alive && s.hazard!.queue.includes(a.id)).map(a => a.id);
+    this.check(events);
+    if (!project && s.plans) {
+      const alive = new Set(s.entities.filter(a => a.is_alive).map(a => a.id));
+      for (const [id, p] of Object.entries(s.plans)) {
+        if (!alive.has(id) || s.outcome) {
+          events.push({ type: "intent", id, value: alive.has(id) ? "battle ended" : "caster" });
+          delete s.plans[id];
+        } else if (!p.broken && p.play?.target && !alive.has(p.play.target)) {
+          p.broken = "target";
+          events.push({ type: "intent", id, value: "target" });
         }
       }
+      if (!s.outcome && prior && !prior.is_player && prior.is_alive && !this.actor)
+        s.plans[prior.id] = reserve(s, prior, this.enemyCards);
     }
-    discardCard(caster, card.id);
-    events.push({ type: "CARD_DISCARDED", entityId: caster.id, cardId: card.id });
-    return events;
-  }
-
-  private effectTargets(effect: Modifier, caster: CombatEntity, selectedTargets: CombatEntity[]): CombatEntity[] {
-    if (effect.target === Target.SELF) return [caster];
-    if (effect.target === Target.ALLY_ALL) return this.allies(caster);
-    if (effect.target === Target.ENEMY_ALL) return this.opponents(caster);
-    if (effect.target === Target.GLOBAL) return this.entities.filter((entity) => entity.is_alive);
-    return selectedTargets;
-  }
-
-  private checkEnd(): StepResult | null {
-    const partyAlive = this.entities.some((entity) => entity.is_player && entity.is_alive);
-    const enemyAlive = this.entities.some((entity) => !entity.is_player && entity.is_alive);
-    if (partyAlive && enemyAlive) return null;
-    const playerWon = partyAlive && !enemyAlive;
-    this.status = playerWon ? CombatStepperStatus.COMBAT_WON : CombatStepperStatus.COMBAT_LOST;
-    const survivors = this.entities.filter((entity) => entity.is_player && entity.is_alive).map((entity) => entity.id);
-    return this.result([{ type: "COMBAT_ENDED", playerWon, survivors }]);
-  }
-
-  private applyOpeningModifiers(modifiers: Modifier[]): void {
-    for (const modifier of modifiers) {
-      for (const entity of this.entities) {
-        if ((modifier.target === Target.ALLY_ALL && entity.is_player) || (modifier.target === Target.ENEMY_ALL && !entity.is_player) || modifier.target === Target.GLOBAL) {
-          entity.active_modifiers = applyStacking([...entity.active_modifiers, modifier]);
-        }
-      }
-    }
+    s.revision++;
+    events.push({ type: "phase", value: s.outcome ?? s.actor ?? "ready" });
+    return { ok: true, events: structuredClone(events) };
   }
 }

@@ -165,7 +165,7 @@ export class SeededRng {
   }
 
   getState(): RngState {
-    return { mt: [...this.mt], index: this.index, callCount: this.callCount };
+    return { mt: this.mt.map(uint32), index: this.index, callCount: this.callCount };
   }
 
   setState(state: RngState): void {

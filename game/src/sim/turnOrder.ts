@@ -1,8 +1,18 @@
 import { calculateStat } from "./stats";
-import { CT_THRESHOLD, HAND_SIZE, Stat, type Card, type CombatEntity } from "./types";
+import {
+  CT_THRESHOLD,
+  HAND_SIZE,
+  STAT_SCALE,
+  type Modifier,
+  Stat,
+  type Card,
+  type CombatEntity,
+} from "./types";
 import type { SeededRng } from "./rng";
 
-export function createCombatEntity(partial: Partial<CombatEntity> & Pick<CombatEntity, "id" | "name" | "base_stats">): CombatEntity {
+export function createCombatEntity(
+  partial: Partial<CombatEntity> & Pick<CombatEntity, "id" | "name" | "base_stats">,
+): CombatEntity {
   return {
     active_modifiers: [],
     ct: 0,
@@ -14,74 +24,80 @@ export function createCombatEntity(partial: Partial<CombatEntity> & Pick<CombatE
     draw_pile: [],
     hand: [],
     discard_pile: [],
-    ...partial
+    ...partial,
   };
 }
 
+export const costRaw = (card: Card): number => card.energy_cost * STAT_SCALE;
+
+export function maximumHp(e: CombatEntity): number {
+  return Math.max(STAT_SCALE, calculateStat(e.base_stats.HP, e.active_modifiers, Stat.HP));
+}
+
+export function changeHp(e: CombatEntity, amount: number): number {
+  const before = getCurrentStat(e, Stat.HP);
+  e.current_hp = e.is_alive ? Math.min(maximumHp(e), Math.max(0, before + amount)) : 0;
+  e.is_alive = e.current_hp > 0;
+  return e.current_hp - before;
+}
+
+export function replaceModifiers(e: CombatEntity, mods: Modifier[]) {
+  const old = maximumHp(e);
+  const hp = getCurrentStat(e, Stat.HP);
+  e.active_modifiers = mods;
+  const next = maximumHp(e);
+  e.current_hp = hp ? Math.min(next, Math.max(1, Math.floor((hp * next) / old))) : 0;
+}
+
 export function getCurrentStat(entity: CombatEntity, stat: Stat): number {
+  if (stat === Stat.HP) return entity.is_alive ? (entity.current_hp ?? maximumHp(entity)) : 0;
   return calculateStat(entity.base_stats[stat], entity.active_modifiers, stat);
 }
 
-export function tickUntilNextTurn(entities: CombatEntity[]): CombatEntity {
-  const living = entities.filter((entity) => entity.is_alive);
-  if (living.length === 0) throw new Error("No living entities to tick");
+export interface Environment {
+  id: "environment";
+  ct: number;
+  remaining: number;
+  terms: Modifier[];
+}
 
-  let minTicks: number | null = null;
-  for (const entity of living) {
-    const speed = getCurrentStat(entity, Stat.Speed);
-    if (speed <= 0) continue;
-    const needed = Math.max(0, CT_THRESHOLD - entity.ct);
-    const ticks = needed > 0 ? Math.ceil(needed / speed) : 0;
-    if (minTicks === null || ticks < minTicks) minTicks = ticks;
-  }
-
-  if (minTicks === null) {
-    const actor = living.sort((a, b) => entities.indexOf(a) - entities.indexOf(b))[0];
-    actor.ct = 0;
-    return actor;
-  }
-
-  for (const entity of living) {
-    entity.ct += minTicks * getCurrentStat(entity, Stat.Speed);
-  }
-
-  const ready = living.filter((entity) => entity.ct >= CT_THRESHOLD);
-  const candidates = ready.length > 0 ? ready : living;
-  candidates.sort((a, b) => {
-    const ctDiff = b.ct - a.ct;
-    if (ctDiff !== 0) return ctDiff;
-    const speedDiff = getCurrentStat(b, Stat.Speed) - getCurrentStat(a, Stat.Speed);
-    if (speedDiff !== 0) return speedDiff;
-    return entities.indexOf(a) - entities.indexOf(b);
-  });
-
-  const actor = candidates[0];
-  actor.ct = actor.ct >= CT_THRESHOLD ? actor.ct - CT_THRESHOLD : 0;
+export function tickUntilNextTurn(entities: CombatEntity[]): CombatEntity;
+export function tickUntilNextTurn(
+  entities: CombatEntity[],
+  environment: Environment | null,
+): CombatEntity | Environment;
+export function tickUntilNextTurn(entities: CombatEntity[], environment: Environment | null = null) {
+  const queue: { actor: CombatEntity | Environment; speed: number }[] = entities
+    .filter((e) => e.is_alive)
+    .map((actor) => ({ actor, speed: getCurrentStat(actor, Stat.Speed) }));
+  if (environment) queue.push({ actor: environment, speed: CT_THRESHOLD });
+  if (!queue.length) throw new Error("No living entities to tick");
+  const ticks = Math.max(
+    0,
+    Math.min(...queue.map(({ actor, speed }) => Math.ceil((CT_THRESHOLD - actor.ct) / speed))),
+  );
+  for (const { actor, speed } of queue) actor.ct += ticks * speed;
+  const { actor } = queue.reduce((a, b) =>
+    b.actor.ct > a.actor.ct || (b.actor.ct === a.actor.ct && b.actor !== environment && b.speed > a.speed)
+      ? b
+      : a,
+  );
+  actor.ct -= CT_THRESHOLD;
   return actor;
 }
 
-export function processTurnStart(entity: CombatEntity, _encounterTurn = 0): string[] {
-  const logs: string[] = [];
-  entity.active_modifiers = entity.active_modifiers.map((modifier) =>
-    modifier.duration > 0 ? { ...modifier, duration: modifier.duration - 1 } : modifier
-  );
-  const expired = entity.active_modifiers.filter((modifier) => modifier.duration === 0);
-  entity.active_modifiers = entity.active_modifiers.filter((modifier) => modifier.duration !== 0);
-  if (expired.length > 0) logs.push(`${entity.name}: ${expired.length} modifier(s) expired`);
-  if (entity.is_alive && getCurrentStat(entity, Stat.HP) <= 0) {
-    entity.is_alive = false;
-    logs.push(`${entity.name} has died`);
-  }
-  entity.current_energy = getCurrentStat(entity, Stat.Energy);
-  return logs;
-}
-
-export function initializeDeck(entity: CombatEntity, cardsById: Record<string, Card>, rng: Pick<SeededRng, "shuffle">): void {
+export function initializeDeck(
+  entity: CombatEntity,
+  cardsById: Record<string, Card>,
+  rng: Pick<SeededRng, "shuffle">,
+  copiesBySlot = false,
+): void {
   const deck: string[] = [];
   for (const cardId of entity.card_pool) {
     const card = cardsById[cardId];
     if (card) {
-      for (let i = 0; i < (card.deck_copies ?? 1); i += 1) deck.push(cardId);
+      for (let i = 0; i < (card.deck_copies ?? 1); i += 1)
+        deck.push(copiesBySlot ? `${cardId}#${deck.length}` : cardId);
     }
   }
   rng.shuffle(deck);

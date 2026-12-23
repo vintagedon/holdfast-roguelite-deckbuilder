@@ -153,11 +153,8 @@ class TestBalancedAI:
         caster = CombatEntity(
             id="player1", name="Player",
             base_stats={s: 100 * STAT_SCALE for s in Stat},
-            is_player=True, current_energy=5,
-            active_modifiers=[
-                Modifier(stat=Stat.HP, operation=Operation.FLAT_SUB, value=70 * STAT_SCALE,
-                         duration=-1, target=Target.SELF, stacking=Stacking.stack),
-            ],
+            is_player=True, current_energy=5000,
+            current_hp=30000,
         )
 
         heal_card = Card(
@@ -187,7 +184,7 @@ class TestBalancedAI:
         caster = CombatEntity(
             id="player1", name="Player",
             base_stats={s: 100 * STAT_SCALE for s in Stat},
-            is_player=True, current_energy=5,
+            is_player=True, current_energy=5000,
         )
         single_card = Card(
             id="single", name="Single", energy_cost=1,

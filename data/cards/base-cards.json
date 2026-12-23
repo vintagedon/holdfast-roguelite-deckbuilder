@@ -141,7 +141,7 @@
         "duration": 0,
         "target": "ALLY_SINGLE",
         "stacking": "replace",
-        "tags": ["heal", "utility"]
+        "tags": ["heal", "utility", "cleanse"]
       }
     ],
     "tags": ["heal", "utility"],

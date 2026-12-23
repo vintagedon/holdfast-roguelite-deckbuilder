@@ -1,7 +1,7 @@
 <!--
 ---
 title: "Shared Game Data"
-description: "JSON definitions consumed by both the React frontend and Python simulation"
+description: "JSON definitions consumed by both the GameUI frontend and Python simulation"
 author: "CrainBramp"
 date: "2026-03-03"
 version: "0.1.0"
@@ -15,7 +15,9 @@ tags:
 
 # Shared Game Data
 
-JSON definitions for all game entities — cards, characters, regions, encounters, and world deck. This is the shared contract between the React frontend and Python simulation. Both consume these files directly; neither owns them.
+[tempo.json](tempo.json) holds version 1 of the [07b experiment](../docs/07b-tempo-handoff.md). Bands and flat grants use display units. The Energy array is indexed by original display Energy. The elite pair is an integer numerator and denominator. Both engines read the shared file directly. Control stays first and remains the default.
+
+JSON definitions for all game entities — cards, characters, regions, encounters, and world deck. This is the shared contract between the GameUI frontend and Python simulation. Both consume these files directly; neither owns them.
 
 ---
 
@@ -27,7 +29,7 @@ data/
 ├── cards/                    # Card definitions with upgrade trees
 │   ├── base-cards.json     # 15 base cards
 │   ├── upgrade-trees.json    # Upgrade paths for each card
-│   └── hazard-cards.json     # 5 hazard cards (region-played)
+│   └── hazard-cards.json     # 6 hazard card definitions
 ├── entities/                  # Character and enemy definitions
 │   ├── example-characters.json  # 3 GDD example characters
 │   ├── example-enemies.json     # 4 example enemies
@@ -73,11 +75,13 @@ The modifier tuple format:
 
 ## 3. Consumers
 
+Card and upgrade FLAT terms are in display units. The loaders scale them once. Entity and world FLAT terms already use raw units. Cleanse marks its immediate healing effect with `cleanse`. Missing modifier tags normalize to separate empty arrays. See the [world behavior table](../docs/07a-engine-handoff.md#5-world-deck) before interpreting special terms.
+
 | System | How It Uses Data | Path |
 |--------|-----------------|------|
 | Python Simulation | Loads JSON directly for Monte Carlo runs | `../simulation/` |
-| React Frontend | Imports JSON for game rendering and state | `../game/` |
-| JSON Schema | Validates all definitions against the modifier contract | `schema/` |
+| GameUI Frontend | Imports JSON for game rendering and state | `../game/` |
+| Pydantic models | Validate the shared definitions | `../simulation/models/` |
 
 ---
 
@@ -88,4 +92,4 @@ The modifier tuple format:
 | [Repository Root](../README.md) | Parent directory |
 | [Game Design Document](../docs/game-design-document.md) | Source of truth for all data structures |
 | [simulation/](../simulation/README.md) | Python consumer |
-| [game/](../game/README.md) | React consumer |
+| [game/](../game/README.md) | GameUI consumer |

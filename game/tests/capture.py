@@ -13,7 +13,7 @@ Created      : 2026-06-22
 
 Usage
 -----
-    python3 game/tests/capture.py            # capture baselines (dev server)
+    python3 game/tests/capture.py            # capture diagnostics (dev server)
     python3 game/tests/capture.py --check    # regression check against .sha1
     python3 game/tests/capture.py --build    # build + vite preview acceptance gate
 
@@ -25,11 +25,10 @@ dev) serves the skin. Playwright runs under Chromium headless only.
 
 Walk model
 ----------
-The router marks the active screen with a `data-screen` attribute on the shell
-main viewport, and every non-terminal screen carries a `gui-btn[data-advance]`
-that drives the real CampaignStepper and re-routes to the phase it returns. The
-harness clicks that button, detects the screen transition, and captures the
-first occurrence of each screen until the terminal game-over screen is reached.
+Drive real commands from the main menu. Compare each visible action receipt
+with the Python trace, check stale clicks and play through two regions.
+A separate one-hero route reaches game-over. Only DEV opens the gallery.
+Development images go to HOLDFAST_CAPTURE_DIR or dist/diagnostics.
 
 Step structure
 --------------
@@ -42,6 +41,7 @@ harness asserts is present in the DOM, proving the framework rendered.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import socket
 import subprocess
@@ -58,7 +58,8 @@ from playwright.sync_api import Page, sync_playwright
 # =============================================================================
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BASELINE_DIR = Path(__file__).resolve().parent / "baseline"
+ORIGINALS = Path(__file__).resolve().parent / "baseline"
+BASELINE_DIR = Path(os.environ.get("HOLDFAST_CAPTURE_DIR", REPO_ROOT / "dist" / "diagnostics"))
 CHECK_MODE = "--check" in sys.argv
 BUILD_MODE = "--build" in sys.argv
 
@@ -102,11 +103,9 @@ SCREEN_MAP: dict[str, str] = dict(SCREENS)
 
 VIEWPORT = {"width": 1440, "height": 900}
 SETTLE_MS = 200              # pause after a screen transition before capture
-MAX_ADVANCES = 600          # safety cap on advance-button clicks
 
-# Screens reachable by driving the real stepper from the main menu. The terminal
-# game-over screen is captured separately via the dev hook (see captureGameOver)
-# because the natural walk only reaches it after a full campaign.
+
+# Both successful routes must reach these screens. A separate real loss reaches game-over.
 WALK_SCREENS: set[str] = {
     "main-menu", "campaign-map", "party-select", "encounter", "reward", "world",
 }
@@ -280,6 +279,7 @@ def capture(page: Page, filename: str, errors: list[str], *, full_page: bool = F
     digest = sha1_of(shot)
     sidecar = BASELINE_DIR / f"{filename}.sha1"
     if CHECK_MODE:
+        sidecar = ORIGINALS / f"{filename}.sha1"
         if not sidecar.exists():
             errors.append(f"{filename}: no baseline .sha1")
             print(f"    NO BASELINE  {filename}")
@@ -308,91 +308,223 @@ def capture_screen(page: Page, step: str, captured: set[str], errors: list[str])
 # =============================================================================
 
 
-def walk(page: Page, captured: set[str], errors: list[str]) -> None:
-    """Boot to the main menu, then click the advance button through the real
-    CampaignStepper, capturing the first occurrence of each non-terminal screen.
-    Stops once every walk-reachable screen is captured (before the natural walk
-    would continue into later regions). The terminal game-over screen is reached
-    via the dev hook in captureGameOver."""
-    for _ in range(MAX_ADVANCES):
+def walk(page: Page, captured: set[str], errors: list[str], base_url: str) -> None:
+    """Compare user-visible receipts to Python, using ordinary button input."""
+    sys.path.insert(0, str(REPO_ROOT.parent / "scripts"))
+    from replay import routes, compact
+
+    expected = json.loads((REPO_ROOT / "src/sim/__fixtures__/routes.json").read_text())
+    fixtures = {r["name"]: r["frames"] for r in expected}
+
+    def check_screen():
         name = current_screen(page)
-        if name is not None and name in SCREEN_MAP:
-            capture_screen(page, name, captured, errors)
+        if name not in SCREEN_MAP:
+            raise AssertionError(f"Missing screen {name}")
+        if name not in captured:
+            if BUILD_MODE:
+                assert_framework(page, name, errors)
+                print("    screen ok   ", name)
+                captured.add(name)
+            else:
+                capture_screen(page, name, captured, errors)
 
-        # Stop once every non-terminal screen is captured, or the terminal
-        # screen appeared, so the walk never continues past the point the
-        # world-modifier parity bug would trip a later combat.
-        if "game-over" in captured or WALK_SCREENS.issubset(captured):
-            return
-
-        # Terminal screen (game-over) has no advance button.
-        btn = page.query_selector("[data-advance]")
-        if btn is None or not btn.is_visible():
-            return
-
-        before = current_nonce(page)
-        btn.click()
-        # Wait for the router to tear down + mount the next render. The nonce
-        # changes every render even when the screen name stays the same
-        # (e.g. encounter -> next encounter in the same region).
-        page.wait_for_function(
-            "(prev) => {"
-            "  const el = document.querySelector('[data-render]');"
-            "  return el !== null && el.getAttribute('data-render') !== prev;"
-            "}",
-            arg=before,
-            timeout=8000,
+    for route in routes():
+        name = route["name"]
+        if name not in ("crossing", "default", "loss"):
+            continue
+        trace = route["trace"]
+        assert [
+            hashlib.sha256(compact(r).encode()).hexdigest() for r in trace
+        ] == fixtures[name]
+        page.goto(
+            base_url + ("" if name == "default" else "?seed=" + str(route["seed"])),
+            wait_until="networkidle",
+        )
+        page.wait_for_selector("[data-screen=main-menu]")
+        assert current_screen(page)=="main-menu"
+        page.evaluate("document.fonts.ready")
+        assert_dark_fantasy_skin(page, errors)
+        check_screen()
+        page.locator("[data-advance]").click()
+        visited = set()
+        upgraded = False
+        for i, r in enumerate(trace):
+            if i:
+                cmd = r["cmd"]
+                kind = cmd["kind"]
+                before = current_nonce(page)
+                body = page.locator("[data-screen] .gui-panel__body")
+                advance = page.locator("[data-advance]")
+                if kind == "region":
+                    stale = body.get_by_role(
+                        "button", name="Assault " + cmd["region"], exact=True
+                    ).element_handle()
+                    stale.click()
+                    after = current_nonce(page)
+                    stale.evaluate("(button)=>button.click()")
+                    assert (
+                        "stale" in page.locator("[role=status]").inner_text()
+                        and current_nonce(page) == after
+                    )
+                elif kind == "party":
+                    for checkbox in body.locator("input").all():
+                        checkbox.set_checked(
+                            checkbox.get_attribute("value") in cmd["ids"]
+                        )
+                    advance.click()
+                elif kind == "event" and cmd["payer"]:
+                    body.get_by_role(
+                        "button", name=f"Pay {cmd['choice'] + 1} · {cmd['payer']}"
+                    ).click()
+                elif kind == "play" and body.locator("[data-slot]").count():
+                    body.locator(f"[data-slot='{cmd['slot']}']").click()
+                    target = cmd["target"] or "automatic"
+                    body.locator(f"[data-target='{target}']").click()
+                elif kind == "end" and body.locator("[data-slot]").count():
+                    body.get_by_role("button", name="End turn", exact=True).click()
+                else:
+                    advance.click()
+                assert current_nonce(page) != before
+            check_screen()
+            visited.add(current_screen(page))
+            shown = json.loads(page.locator("[data-screen] details pre").first.text_content())
+            wanted = {
+                k: r[k]
+                for k in (
+                    "cmd",
+                    "events",
+                    "outcome",
+                    "pending",
+                    "resources",
+                    "skips",
+                    "conquered",
+                )
+                if k in r
+            }
+            if wanted["cmd"]["kind"] == "play":
+                wanted["cmd"] = dict(kind="play", target=wanted["cmd"]["target"])
+            if "events" in wanted:
+                wanted["events"] = [e.copy() for e in wanted["events"] if e["type"] not in ("draw","discard")]
+                for e in wanted["events"]:
+                    if "hpRaw" in e:
+                        for k in ("hp","healing","damage"):
+                            e[k+"Display"] = e[k+"Raw"]/1000
+            if shown != wanted:
+                raise AssertionError(
+                    f"{name} decision {i} expected {wanted}, observed {shown}"
+                )
+            if any(ev.get("tier") == 2 for ev in r.get("events", [])):
+                upgraded = True
+            if r["cmd"]["kind"] == "route" and not BUILD_MODE:
+                with page.expect_navigation(wait_until="networkidle"):
+                    page.get_by_role("button", name="Save and reload (DEV)").click()
+                page.wait_for_selector("[data-screen=campaign-map]")
+        if name == "loss":
+            assert (
+                current_screen(page) == "game-over" and trace[-1]["outcome"] == "defeat"
+            )
+        else:
+            assert (
+                upgraded
+                and trace[-1]["outcome"] == "victory"
+                and (WALK_SCREENS - {"main-menu"}).issubset(visited)
+            )
+        print(
+            f"    {name} seed {route['seed']} · {len(trace)} receipts · stale rejected · {trace[-1]['outcome']} · upgraded play {upgraded}",
+            flush=True,
         )
 
 
-def walk_build(page: Page, errors: list[str]) -> set[str]:
-    """Built-output walk: drive the real CampaignStepper through the same advance
-    buttons as `walk`, asserting the GameUI component renders on each stepper
-    screen, but capturing nothing (the visual baselines stay dev-only). The
-    terminal game-over and DEV-only card-gallery screens are unreachable from a
-    production build (their hooks are DEV-gated), so this covers WALK_SCREENS
-    only — which is enough to exercise every asset family (stylesheets, fonts,
-    theme webp, card SVG symbols) the skin depends on. Returns the captured set."""
-    captured: set[str] = set()
-    for _ in range(MAX_ADVANCES):
-        name = current_screen(page)
-        if name is not None and name in WALK_SCREENS and name not in captured:
-            page.wait_for_timeout(SETTLE_MS)
-            assert_framework(page, name, errors)
-            captured.add(name)
-            print(f"    screen ok    {name}")
+def tempo_walk(page: Page, base_url: str) -> None:
+    """Use visible controls only. Click once per real decision including passes."""
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
 
-        if WALK_SCREENS.issubset(captured):
-            return captured
+    def shot(name):
+        page.screenshot(path=str(BASELINE_DIR / ("tempo-"+name+".png")),full_page=True)
 
-        btn = page.query_selector("[data-advance]")
-        if btn is None or not btn.is_visible():
-            return captured
+    def go(seed,profile="tempo"):
+        page.goto(f"{base_url}?seed={seed}&profile={profile}&replay=1",wait_until="networkidle")
+        page.locator("[data-advance]").click()
 
-        before = current_nonce(page)
-        btn.click()
-        page.wait_for_function(
-            "(prev) => {"
-            "  const el = document.querySelector('[data-render]');"
-            "  return el !== null && el.getAttribute('data-render') !== prev;"
-            "}",
-            arg=before,
-            timeout=8000,
-        )
-    return captured
+    def primary():
+        page.locator("[data-advance]").evaluate("b=>{if(b.disabled) throw Error('disabled'); b.click()}")
+        details=page.locator("details pre").first.text_content()
+        assert '"copies"' not in details and '"copy"' not in details and '"refill"' not in details
+
+    def reload():
+        with page.expect_navigation(wait_until="networkidle"):
+            button("Save and reload (DEV)").click()
+        page.wait_for_selector("[data-screen]")
+        assert "replay" in page.locator("[data-screen]").inner_text()
+
+    go(12345)
+    primary();primary()
+    assert "assuming later passes" in page.locator("[data-screen]").inner_text()
+    shot("hazard");reload()
+    primary()
+    assert "Brace" in page.locator("[data-advance]").inner_text()
+    primary();reload()
+    primary();primary()
+    assert "Confirm impact" in page.locator("[data-advance]").inner_text()
+    shot("impact");reload();primary()
+    assert "Continue" in page.locator("[data-advance]").inner_text()
+    go(1)
+    upgraded=False
+    for i in range(1,300):
+        primary()
+        if i==5:
+            text=page.locator("[data-screen]").inner_text()
+            assert "attack" in text and "support" in text
+            shot("hidden")
+            reveal=button("Reveal · enemy-1:vanguard_shore_1565")
+            reveal.click()
+            assert not reveal.count()
+            shot("reveal")
+            reload()
+            assert not reveal.count()
+            page.locator('[data-slot="1"]').click()
+            reload()
+            button("Cancel").click()
+        if i==35:
+            assert current_screen(page)=="campaign-map"
+            reload();shot("crossing")
+        if i==49:
+            receipt=json.loads(page.locator("details pre").first.text_content())
+            upgraded=any(e.get("tier")==2 for e in receipt["events"])
+            assert upgraded
+            shot("upgrade")
+        if current_screen(page)=="game-over":break
+    assert upgraded and page.locator("[data-screen] .gui-panel__title").first.text_content()=="Victory", (i,page.locator("[data-screen]").inner_text()[:300])
+    shot("victory")
+    print("    tempo earned victory, saved crossing, tier two, reveal, hazard and selection restored",i)
+    go(88)
+    button("Assault region-6").click()
+    for box in page.locator("[data-screen] input").all():
+        box.set_checked(box.get_attribute("value")=="starter-1")
+    primary()
+    page.get_by_role("button", name="Pay 3 · starter-1").click()
+    for _ in range(100):
+        if current_screen(page)=="game-over":break
+        if button("End turn").count():button("End turn").click()
+        else:primary()
+    assert page.locator("[data-screen] .gui-panel__title").first.text_content()=="Defeat"
+    shot("defeat")
+    print("    tempo solo passes through genuine defeat")
+    go(1,"tough")
+    for _ in range(5):primary()
+    assert "Reveal" in page.locator("[data-screen]").inner_text()
+    shot("tough")
 
 
-def capture_game_over(page: Page, captured: set[str], errors: list[str]) -> None:
-    """Reach the terminal game-over screen via the dev hook, which drives a
-    fresh stepper to defeat through the real CampaignStepper API."""
-    if "game-over" in captured:
-        return
-    page.evaluate("window.__holdfast && window.__holdfast.showGameOver()")
-    page.wait_for_selector("[data-screen='game-over']", timeout=8000)
-    capture_screen(page, "game-over", captured, errors)
-
-
-def capture_card_gallery(context, base_url: str, origin: str, captured: set[str], errors: list[str], off_origin: list[str]) -> None:
+def capture_card_gallery(
+    context,
+    base_url: str,
+    origin: str,
+    captured: set[str],
+    errors: list[str],
+    off_origin: list[str],
+) -> None:
     """Reach the DEV-only card-gallery route on a FRESH page.
 
     The gallery is a standalone showcase with no dependency on the campaign
@@ -783,6 +915,10 @@ def run_build_mode() -> int:
             # fallback), so presence is proven separately by the content-type
             # probes below; this listener backstops real 4xx/5xx (e.g. under a
             # strict static server in the later publish step).
+            def texture(response):
+                if response.url.endswith("/panel-bg.webp"):
+                    print("    TEXTURE", response.status, response.headers.get("content-type"), response.url)
+            page.on("response", texture)
             page.on(
                 "response",
                 lambda r: failed_responses.append((r.status, r.url)) if r.status >= 400 else None,
@@ -796,7 +932,13 @@ def run_build_mode() -> int:
             page.wait_for_timeout(400)
 
             assert_dark_fantasy_skin(page, errors)
-            captured = walk_build(page, errors)
+            captured = set()
+            walk(page, captured, errors, base_url)
+            for script in (REPO_ROOT / "dist").rglob("*.js"):
+                source=script.read_text()
+                for term in ("showGameOver", "playerWon", "__holdfast", "showCardGallery"):
+                    if term in source:
+                        errors.append(f"unexpected production hook {term} in {script}")
 
             # Explicitly fetch a representative of every asset family (skin CSS,
             # font, theme webp, card icon) from the preview and assert each
@@ -905,8 +1047,8 @@ def main() -> int:
             page.wait_for_timeout(400)
 
             captured: set[str] = set()
-            walk(page, captured, errors)
-            capture_game_over(page, captured, errors)
+            walk(page, captured, errors, base_url)
+            tempo_walk(page,base_url)
             capture_card_gallery(context, base_url, origin, captured, errors, off_origin)
 
             browser.close()

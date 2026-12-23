@@ -29,14 +29,22 @@ Both `simulation/` and `game/` consume `data/`. The simulation's ResolverEngine 
 
 ## Current State
 
-- **Phase:** M4b first playable; spec 06 Amendment 1 card-presentation v2 complete on the full-DOM GameUI dark-fantasy frontend
+- **Engine, 07a and 07b.** The [07a handoff](docs/07a-engine-handoff.md) covers live region play, v2 saves, seed 1’s earned crossing and 16 pending world pairs. The [07b handoff](docs/07b-tempo-handoff.md) adds the `tempo` and `tough` profiles for review in development builds. Corrected 07a rules remain the default. Prepare public data before browser runs.
+- **Presentation base (operator decision, 2026-12-08):** Adopt and adapt the owned HTML5 Card Game Production Bundle. Use Deck Manager's Alchemy card composition and dimensions in the Battle Foundry combat presentation; Foundry's existing card ratio and the separate frame/FX pack proportions are not requirements. Extend the editable SVG illustration vocabulary for Holdfast. Preserve the card API and authoritative Holdfast rules; add the reviewed hand/targeting behavior around this base. See the decision addendum in [the UI review](docs/2026-12-08-deckbuilder-ui-review.md#operator-direction-production-bundle-as-the-base). This establishes the presentation direction, not implementation dispatch or completed visual acceptance.
+- **Phase:** Live campaigns run through the full-DOM GameUI review screens. Spec 06 Amendment 1 card-presentation v2 is complete. Final screens and visual acceptance remain open in 08a and 08b.
 - **GDD:** v1.1 (flavor system, tags, fixed-point arithmetic)
-- **Tests:** 367 passing (`pytest simulation/tests/` from repo root); 101 passing (`cd game && npm test`); 8 dark-fantasy screen baselines (`cd game && npm run test:screens:check`); build-output acceptance gate (`cd game && npm run test:screens:build`)
+- **Tests, 2026-12-22.** 408 Python and 146 frontend tests pass on ml01a and TypeScript is clean. Preserve the original screen baselines. The December 12 counts and the crash on the default region-two route predate 07a.
+- **Pickup review:** [2026-11-07 assessment](docs/2026-11-07-pickup-review.md) confirms energy-unit errors in both engines, a world-modifier crash, lost encounter attrition, and upgrades lost on restore. 07a repairs all four. Historical balance results require reassessment after repairs.
+- **Preview:** `https://holdfast.donfather.site/` on ML01a, published with `./publish.sh` to `/opt/agents/nginx/www/holdfast`; the card gallery remains DEV-only.
 - **M3a Analysis (pre-deck):** `reports/m3-analysis-pre-deck-mechanics/` archived before deck mechanics
 - **M3b Analysis (pre-M3c):** `reports/m3-analysis-pre-m3c/` archived before M3c tuning
 - **M3c Analysis (pre-M3d):** `reports/m3-analysis-pre-m3d/` archived before M3d tuning
-- **M3d Analysis (current):** `reports/m3-analysis/` 5000-seed run post all M3d changes
-- **Next work:** Renewed operator approval of the spec-06 Amendment 1 card review, then combat spec 04 followed by flow-screens spec 05. Both consume the frozen `createHoldfastCard` contract delivered here.
+- **Historical M3d analysis.** Preserve `reports/m3-analysis/`. Targeting, effect resolution and cross-engine differences undermine its use for current balance decisions.
+- **Next discussion, 2026-12-12.** The [application and spec review](docs/2026-12-12-app-and-spec-review.md) covers Claude's v0.2 edits to [07 mechanics repair](/opt/agents/repos/spec/2026-12-08-holdfast-spec-07-mechanics-repair.md), [08a cards and motion](/opt/agents/repos/spec/2026-12-08-holdfast-spec-08a-bundle-cards-motion.md) and [08b combat integration](/opt/agents/repos/spec/2026-12-08-holdfast-spec-08b-combat-ui-integration.md). Resolve the rules and parity findings before measuring balance. Card assembly can proceed independently after its prerequisites. Combat needs both the engine and cards plus a route through the opening hazard or event. All three drafts await discussion and dispatch. Preserve the frozen `createHoldfastCard` contract. Visual acceptance remains open. The split replaces parked 04. Campaign flow 05 stays parked. Both historical specs remain under `/opt/agents/repos/spec/2026-06/`.
+- **Asset approach (operator clarification, 2026-11-07):** Adopt and adapt purchased components. Purchased source can remain in the separate asset library and need not enter this public repository. Raw-source redistribution restrictions are packaging considerations, not a reason to reject useful components or require fresh reimplementation. Evaluate fit, adaptation effort and the selected product's end-product terms.
+- **Primary asset candidates (operator emphasis, 2026-11-07):** Card Forge for card production and review; Card Battle Foundry for substantial combat-interface adoption; Card Actions UI 90 for interaction audio. The [asset assessment](docs/2026-11-07-asset-review.md) maps each to Holdfast. Evaluate these directly before prioritizing supporting HUD/decorative packs; adoption remains planning work while the project is paused.
+- **Card visual reference (operator follow-up, 2026-11-07):** Don prefers the Fantasy Card Collection & Deck Manager's Alchemy collection cards shown in the supplied screenshot. Promote its editable SVG art, HTML/CSS card composition and browsing code to the primary shortlist. Preserve `createHoldfastCard` behavior/API while allowing its appearance to change; the current SVG composition is not a requirement. Evaluate Card Motion & Magic FX as a supporting animation source. The asset assessment records the exact package and proposed adaptation scope.
+- **Interaction references.** The [December 8 review](docs/2026-12-08-deckbuilder-ui-review.md) covers Benny's hand and targeting, Recard's DOM input, the Domutai and heyheythere demos and Storm Keeper's scripted choreography. Use the Alchemy cards in Foundry and adapt the arrow separately. Search the index in `/opt/agents/reference-files/game-assets/` before opening archives. Benny's ZIP moved to `collections/systems/godot/deckbuilder-kit-godot-full.zip` with its original hash. The earlier staging path in 08b is stale.
 
 ### M3d Key Findings (5000 seeds x 3 strategies, post-stun-fix-and-AI-rework)
 
@@ -92,16 +100,16 @@ Both `simulation/` and `game/` consume `data/`. The simulation's ResolverEngine 
 | Milestone | Spec | Delivered |
 |-----------|------|-----------|
 | **M1** | `openspec/changes/archive/2026-03-17-m1-data-schemas/` | Pydantic models, JSON data files, 95 tests |
-| **M2a** | `/opt/agents/repos/spec/archived-manual/2026-03-17-holdfast-spec-01-m2a-resolver-combat-spec.md` | Stat resolver, CT turn order, encounter resolution |
-| **M2b** | `/opt/agents/repos/spec/archived-manual/2026-03-17-holdfast-spec-02-m2b-procedural-generation-spec.md` | Character/enemy/region/encounter generators |
-| **M2c** | `/opt/agents/repos/spec/archived-manual/2026-03-17-holdfast-spec-03-m2c-campaign-loop-spec.md` | Data loader, campaign state, full macro loop |
-| **M2d** | `/opt/agents/repos/spec/archived-manual/2026-03-17-holdfast-spec-04-m2d-ai-heuristics-spec.md` | 3 player AIs, enhanced enemy AI, Monte Carlo runner |
+| **M2a** | `/opt/agents/repos/spec-ml01/archived-manual/2026-03-17-holdfast-spec-01-m2a-resolver-combat-spec.md` | Stat resolver, CT turn order, encounter resolution |
+| **M2b** | `/opt/agents/repos/spec-ml01/archived-manual/2026-03-17-holdfast-spec-02-m2b-procedural-generation-spec.md` | Character/enemy/region/encounter generators |
+| **M2c** | `/opt/agents/repos/spec-ml01/archived-manual/2026-03-17-holdfast-spec-03-m2c-campaign-loop-spec.md` | Data loader, campaign state, full macro loop |
+| **M2d** | `/opt/agents/repos/spec-ml01/archived-manual/2026-03-17-holdfast-spec-04-m2d-ai-heuristics-spec.md` | 3 player AIs, enhanced enemy AI, Monte Carlo runner |
 | **M3a** | `staging/m3a-balance-analysis-spec.md` | Telemetry, analysis package, 5000-seed run, balance report |
 | **M3b** | `staging/m3b-deck-mechanics-spec.md` | Deck system, upgrade tree loader, deep_focus_01 fix |
 | **M3c** | `staging/m3c-balance-tuning-spec.md` | Speed cap, AI fixes, enemy HP tuning |
 | **M3d** | (inline fixes) | Stun fix, AggressiveAI v2, upgrade randomization |
 | **M4a** | (TypeScript resolver port) | Browser-safe sim package, parity fixtures, seeded RNG |
-| **M4b** | `/opt/agents/repos/spec/archived-manual/2026-05-01-holdfast-spec-04-m4b-phaser-frontend-spec-v3.md` | Phaser 4 first playable, steppers, scenes, Pixel Quest public prep |
+| **M4b** | `/opt/agents/repos/spec-ml01/archived-manual/2026-05-01-holdfast-spec-04-m4b-phaser-frontend-spec-v3.md` | Phaser 4 first playable, steppers, scenes, Pixel Quest public prep |
 | **M4b-GUI** | `/opt/agents/repos/spec/2026-06/2026-06-22-holdfast-spec-01-gameui-vendor-dom-shell.md` | GameUI vendored (dark-fantasy), Phaser removed, vanilla DOM screen router + placeholder screens, Playwright baselines |
 | **M4b-GUI-02** | `/opt/agents/repos/spec/2026-06/2026-06-22-holdfast-spec-02-card-renderer.md` | Data-driven `createHoldfastCard` over `createCard` (energy badge, effect icons, accent tint, upgrade pips, shine, inspect modal), RPG icon staging, DEV-gated card-gallery route + 8th dark-fantasy baseline |
 | **M4b-GUI-03** | `/opt/agents/repos/spec/2026-06/2026-06-22-holdfast-spec-03-asset-foundation-build-correctness.md` | Stage vendored `game/vendor/gameui/` into gitignored `public/vendor/` so `vite build` serves the dark-fantasy skin; removed dead Pixel Quest staging; vendored card-icon subset in-repo (`game/assets/card-icons/`) for a hermetic build; `check-public` guards each staged family; `capture.py --build` build-output acceptance gate (build + `vite preview` + skin/asset/network assertions) |
@@ -129,11 +137,11 @@ Everything in the game is modifier arrays on a 5-stat model (HP, Power, Speed, D
 
 ## Execution Environment
 
-**Primary execution:** ML01 (`/opt/repos/holdfast-roguelite-deckbuilder/`)
-**Agent runtime:** OpenCode (global config at `~/.config/opencode/opencode.json`)
-**Session management:** aoe (Agent of Empires)
-**Strategic work:** Claude.ai Projects
-**Agentic coding:** Claude Code, OpenCode
+**Primary execution:** ML01a (`/opt/agents/repos/holdfast-roguelite-deckbuilder/`)
+**Host contract:** `/opt/agents/repos/docs/environments/ml01a-project-work.md`
+**Python:** `/opt/agents/venv/bin/python`; do not install into system Python.
+**Review:** Scoped Don/Claude/GPT triad; the pickup assessment is the GPT contribution, not completed triad approval.
+**Historical tooling:** ML01 used OpenCode/aoe and Claude.ai Projects; those records do not establish ML01a runtime requirements.
 
 ## Repository Structure
 

@@ -4,7 +4,7 @@ import { Operation, SPEED_MIN_FLOOR, SPEED_PCT_CAP, STAT_SCALE, Stacking, Stat, 
 export function applyStacking(modifiers: Modifier[]): Modifier[] {
   const groups = new Map<string, Modifier[]>();
   for (const modifier of modifiers) {
-    const key = `${modifier.stat}\u0000${modifier.operation}`;
+    const key = modifier.family ?? `${modifier.stat}\u0000${modifier.operation}`;
     const group = groups.get(key);
     if (group) {
       group.push(modifier);
@@ -28,7 +28,7 @@ export function applyStacking(modifiers: Modifier[]): Modifier[] {
 }
 
 export function calculateStat(base: number, modifiers: Modifier[], stat: Stat = Stat.HP): number {
-  const statMods = applyStacking(modifiers.filter((modifier) => modifier.stat === stat));
+  const statMods = applyStacking(modifiers.filter((modifier) => modifier.stat === stat && !modifier.periodic));
   let flatSum = 0;
   let pctSum = 0;
 

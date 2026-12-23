@@ -1,4 +1,4 @@
-import { getCurrentStat } from "./turnOrder";
+import { getCurrentStat, costRaw, maximumHp } from "./turnOrder";
 import { AiHeuristic, Operation, STAT_SCALE, Stat, Target, type Card, type CampaignState, type Character, type CombatEntity, type EventChoice, type GameData, type Modifier, type RegionState, type UpgradeEntry, type WorldCard } from "./types";
 import type { SeededRng } from "./rng";
 
@@ -7,6 +7,7 @@ export interface StrategyCampaignState extends CampaignState {
 }
 
 export interface PlayerStrategy {
+  acceptPending?:boolean;
   selectRegion(state: StrategyCampaignState, gameData: GameData): RegionState;
   selectParty(state: StrategyCampaignState, gameData: GameData, region: RegionState): Character[];
   selectCard(caster: CombatEntity, availableCards: Card[], allies: CombatEntity[], enemies: CombatEntity[]): [Card, CombatEntity[]] | null;
@@ -19,6 +20,10 @@ export interface PlayerStrategy {
 
 export function damageScore(card: Card): number {
   return card.effects.filter((effect) => effect.stat === Stat.HP && effect.operation === Operation.FLAT_SUB).reduce((sum, effect) => sum + effect.value, 0);
+}
+
+function healingScore(card: Card) {
+  return card.effects.filter(m=>m.stat===Stat.HP && m.operation===Operation.FLAT_ADD).reduce((sum,m)=>sum+m.value,0);
 }
 
 function isHealingCard(card: Card): boolean {
@@ -46,16 +51,20 @@ function netModifierImpact(mods: Modifier[]): number {
 }
 
 function affordable(caster: CombatEntity, cards: Card[]): Card[] {
-  return cards.filter((card) => card.energy_cost <= caster.current_energy);
+  return cards.filter((card) => costRaw(card) <= caster.current_energy);
 }
 
 function hpRatio(entity: CombatEntity): number {
   const currentHp = getCurrentStat(entity, Stat.HP);
-  const maxHp = entity.base_stats[Stat.HP] ?? currentHp;
+  const maxHp = maximumHp(entity);
   return maxHp <= 0 ? 100 : Math.floor(currentHp * 100 / maxHp);
 }
 
-function targetForCard(card: Card, enemies: CombatEntity[]): CombatEntity[] {
+function targetForCard(card: Card, enemies: CombatEntity[], allies: CombatEntity[], caster: CombatEntity): CombatEntity[] {
+  if (card.effects.some(m => m.target === Target.ALLY_SINGLE)) {
+    return allies.filter(a => a.is_alive).sort((a,b) =>
+      hpRatio(a) - hpRatio(b) || Number(b === caster) - Number(a === caster)).slice(0,1);
+  }
   const living = enemies.filter((enemy) => enemy.is_alive);
   if (isAoe(card)) return living;
   return [living.reduce((low, current) => getCurrentStat(current, Stat.HP) < getCurrentStat(low, Stat.HP) ? current : low)];
@@ -107,13 +116,16 @@ export class AggressiveAI implements PlayerStrategy {
     return party;
   }
 
-  selectCard(caster: CombatEntity, availableCards: Card[], _allies: CombatEntity[], enemies: CombatEntity[]): [Card, CombatEntity[]] | null {
+  selectCard(caster: CombatEntity, availableCards: Card[], allies: CombatEntity[], enemies: CombatEntity[]): [Card, CombatEntity[]] | null {
     const livingEnemies = enemies.filter((enemy) => enemy.is_alive);
     const cards = affordable(caster, availableCards);
     if (!livingEnemies.length || !cards.length) return null;
     if (hpRatio(caster) < 25) {
       const heals = cards.filter(isHealingCard);
-      if (heals.length) return [heals.reduce((best, current) => damageScore(current) > damageScore(best) ? current : best), [caster]];
+      if (heals.length) {
+        const heal = heals.reduce((best, current) => healingScore(current) > healingScore(best) ? current : best);
+        return [heal, targetForCard(heal, enemies, allies, caster)];
+      }
     }
     const bestDamage = Math.max(...cards.map(damageScore), 0);
     const score = (card: Card): number => {
@@ -135,7 +147,7 @@ export class AggressiveAI implements PlayerStrategy {
       if (lowHp > 0 && cardDmg >= lowHp * 3 && sorted.length > 1) return [best, [sorted[1]]];
       return [best, [sorted[0]]];
     }
-    return [best, targetForCard(best, enemies)];
+    return [best, targetForCard(best, enemies, allies, caster)];
   }
 
   evaluateWorldCard(card: WorldCard): boolean {
@@ -180,12 +192,14 @@ export class DefensiveAI extends AggressiveAI {
 
   override selectCard(caster: CombatEntity, availableCards: Card[], allies: CombatEntity[], enemies: CombatEntity[]): [Card, CombatEntity[]] | null {
     const livingEnemies = enemies.filter((enemy) => enemy.is_alive);
-    const livingAllies = allies.filter((ally) => ally.is_alive);
     const cards = affordable(caster, availableCards);
     if (!livingEnemies.length || !cards.length) return null;
     if (hpRatio(caster) < 30) {
       const heals = cards.filter(isHealingCard);
-      if (heals.length) return [heals.reduce((best, current) => damageScore(current) > damageScore(best) ? current : best), [livingAllies.reduce((a, b) => getCurrentStat(b, Stat.HP) < getCurrentStat(a, Stat.HP) ? b : a)]];
+      if (heals.length) {
+        const heal = heals.reduce((best, current) => healingScore(current) > healingScore(best) ? current : best);
+        return [heal, targetForCard(heal, enemies, allies, caster)];
+      }
     }
     const damageCards = cards.filter((card) => damageScore(card) > 0);
     if (damageCards.length) {
@@ -193,7 +207,7 @@ export class DefensiveAI extends AggressiveAI {
       if (isAoe(best)) return [best, livingEnemies];
       return [best, [livingEnemies.reduce((a, b) => b.base_stats[Stat.Power] > a.base_stats[Stat.Power] ? b : a)]];
     }
-    return [cards[0], [caster]];
+    return [cards[0], targetForCard(cards[0], enemies, allies, caster)];
   }
 
   override evaluateWorldCard(card: WorldCard): boolean {
@@ -254,8 +268,8 @@ export class BalancedAI extends AggressiveAI {
       return dmg + dpe;
     };
     const best = cards.reduce((a, b) => score(b) > score(a) ? b : a);
-    if (isHealingCard(best)) return [best, [livingAllies.reduce((a, b) => getCurrentStat(b, Stat.HP) < getCurrentStat(a, Stat.HP) ? b : a)]];
-    return [best, targetForCard(best, enemies)];
+
+    return [best, targetForCard(best, enemies, allies, caster)];
   }
 
   override evaluateWorldCard(card: WorldCard): boolean {

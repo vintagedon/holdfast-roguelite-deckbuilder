@@ -2,7 +2,7 @@
 
 from models.card import Card
 from models.enums import Operation, Stat, Target, AiHeuristic
-from engine.turn_order import CombatEntity, get_current_stat
+from engine.turn_order import cost_raw, maximum_hp, CombatEntity, get_current_stat
 
 
 def _is_buff_card(card: Card) -> bool:
@@ -48,7 +48,7 @@ def _damage_score(card: Card) -> int:
 
 
 def _affordable(enemy: CombatEntity, cards: list[Card]) -> list[Card]:
-    return [c for c in cards if c.energy_cost <= enemy.current_energy]
+    return [c for c in cards if cost_raw(c) <= enemy.current_energy]
 
 
 def _greedy_pick(
@@ -98,7 +98,7 @@ def pick_enemy_action_v2(
     elif heuristic == AiHeuristic.defensive:
         # If low HP, heal/defend
         current_hp = get_current_stat(enemy, Stat.HP)
-        max_hp = enemy.base_stats.get(Stat.HP, current_hp)
+        max_hp = maximum_hp(enemy)
         hp_pct = current_hp * 100 // max_hp if max_hp > 0 else 100
 
         if hp_pct < 50:
@@ -142,14 +142,14 @@ def pick_enemy_action_v2(
         # Focus fire: target highest-Power low-HP party member
         for p in living_party:
             p_hp = get_current_stat(p, Stat.HP)
-            p_max = p.base_stats.get(Stat.HP, p_hp)
+            p_max = maximum_hp(p)
             p_power = get_current_stat(p, Stat.Power)
             if p_max > 0 and p_hp * 100 // p_max < 60:
                 # This is a wounded carry — focus it
                 highest_power_wounded = max(
                     [pp for pp in living_party
-                     if pp.base_stats.get(Stat.HP, 1) > 0
-                     and get_current_stat(pp, Stat.HP) * 100 // pp.base_stats.get(Stat.HP, 1) < 60],
+                     if maximum_hp(pp) > 0
+                     and get_current_stat(pp, Stat.HP) * 100 // maximum_hp(pp) < 60],
                     key=lambda pp: get_current_stat(pp, Stat.Power),
                     default=None,
                 )

@@ -5,7 +5,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly SCRIPT_DIR
 readonly PRODUCTION_SOURCE="${SCRIPT_DIR}/game/dist"
-readonly PRODUCTION_TARGET="/opt/agents/www/holdfast"
+readonly PRODUCTION_TARGET="/opt/agents/nginx/www/holdfast"
 
 source_dir="${PRODUCTION_SOURCE}"
 target_dir="${PRODUCTION_TARGET}"

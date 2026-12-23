@@ -7,7 +7,7 @@ from models.card import Card, UpgradeEntry
 from models.campaign import WorldCard, EventChoice
 from models.modifier import Modifier, STAT_SCALE
 from models.enums import Stat, Operation, Target
-from engine.turn_order import CombatEntity, get_current_stat
+from engine.turn_order import cost_raw, maximum_hp, CombatEntity, get_current_stat
 from campaign.state import CampaignState, RegionState
 from campaign.loader import GameData
 from campaign.runner import pick_greedy_upgrade
@@ -67,7 +67,7 @@ def _net_modifier_impact(mods: list[Modifier]) -> int:
 
 
 def _affordable_cards(caster: CombatEntity, cards: list[Card]) -> list[Card]:
-    return [c for c in cards if c.energy_cost <= caster.current_energy]
+    return [c for c in cards if cost_raw(c) <= caster.current_energy]
 
 
 def _hp_ratio(entity: CombatEntity) -> int:
@@ -75,13 +75,17 @@ def _hp_ratio(entity: CombatEntity) -> int:
     Both get_current_stat and base_stats are in STAT_SCALE units, so the ratio
     is scale-independent. Returns 100 if max_hp is 0 to avoid division by zero."""
     current_hp = get_current_stat(entity, Stat.HP)
-    max_hp = entity.base_stats.get(Stat.HP, current_hp)
+    max_hp = maximum_hp(entity)
     if max_hp <= 0:
         return 100
     return current_hp * 100 // max_hp
 
 
-def _target_for_card(card: Card, enemies: list[CombatEntity]) -> list[CombatEntity]:
+def _target_for_card(card, enemies, allies, caster):
+    if any(m.target == Target.ALLY_SINGLE for m in card.effects):
+        living = [a for a in allies if a.is_alive]
+        return [min(living, key=lambda a: (_hp_ratio(a), a is not caster))] if living else []
+
     living = [e for e in enemies if e.is_alive]
     if not living:
         return []
@@ -132,7 +136,7 @@ class AggressiveAI:
                     e.value for e in c.effects
                     if e.stat == Stat.HP and e.operation == Operation.FLAT_ADD
                 ))
-                return (best_heal, [caster])
+                return (best_heal, _target_for_card(best_heal, enemies, allies, caster))
 
         # 2. Score each card — combo-aware: debuff shred before damage
         best_damage_score = max((_damage_score(c) for c in affordable), default=0)
@@ -180,7 +184,7 @@ class AggressiveAI:
                 return (best, [sorted_enemies[min(1, len(sorted_enemies) - 1)]])
             return (best, [target_low])
 
-        return (best, _target_for_card(best, enemies))
+        return (best, _target_for_card(best, enemies, allies, caster))
 
     def evaluate_world_card(self, card: WorldCard, state: CampaignState, game_data: GameData) -> bool:
         # Reject only if catastrophic HP loss to allies (≥ 30 display scale)
@@ -263,7 +267,6 @@ class DefensiveAI:
         enemies: list[CombatEntity],
     ) -> tuple[Card, list[CombatEntity]] | None:
         living_enemies = [e for e in enemies if e.is_alive]
-        living_allies = [a for a in allies if a.is_alive]
         if not living_enemies:
             return None
         affordable = _affordable_cards(caster, available_cards)
@@ -278,8 +281,7 @@ class DefensiveAI:
                     e.value for e in c.effects
                     if e.stat == Stat.HP and e.operation == Operation.FLAT_ADD
                 ))
-                lowest_ally = min(living_allies, key=lambda a: get_current_stat(a, Stat.HP))
-                return (best_heal, [lowest_ally])
+                return (best_heal, _target_for_card(best_heal, enemies, allies, caster))
 
         # Attack the highest-Power enemy to eliminate the biggest damage threat first
         damage_cards = [c for c in affordable if _damage_score(c) > 0]
@@ -290,9 +292,9 @@ class DefensiveAI:
             # Target highest Power enemy (most dangerous), not lowest HP
             highest_threat = max(living_enemies, key=lambda e: e.base_stats.get(Stat.Power, 0))
             return (best, [highest_threat])
-        # No damage cards — apply support to self
+        # Score only the side required by the chosen card.
         best = affordable[0]
-        return (best, [caster])
+        return (best, _target_for_card(best, enemies, allies, caster))
 
     def evaluate_world_card(self, card: WorldCard, state: CampaignState, game_data: GameData) -> bool:
         # Reject if any modifier has a catastrophic ally FLAT_SUB (>= 50 display scale)
@@ -417,11 +419,7 @@ class BalancedAI:
         best = max(affordable, key=card_score)
 
         # Targeting
-        if _is_healing_card(best):
-            lowest_ally = min(living_allies, key=lambda a: get_current_stat(a, Stat.HP))
-            return (best, [lowest_ally])
-
-        return (best, _target_for_card(best, enemies))
+        return (best, _target_for_card(best, enemies, allies, caster))
 
     def evaluate_world_card(self, card: WorldCard, state: CampaignState, game_data: GameData) -> bool:
         upside_score = _net_modifier_impact(card.upside)

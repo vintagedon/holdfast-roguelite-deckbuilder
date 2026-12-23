@@ -72,14 +72,14 @@ def make_entity(id, hp=50000, speed=100000, power=0, defense=0, energy=3000,
 class TestPlayCard:
     def test_energy_cost_deducted(self):
         """Playing a card deducts its energy cost from caster.current_energy."""
-        hero = make_entity("hero", energy=5)
-        hero.current_energy = 5
+        hero = make_entity("hero", energy=5000)
+        hero.current_energy = 5000
         enemy = make_entity("enemy", is_player=False)
         card = make_card("strike", cost=2, damage=10000)
 
         play_card(card, hero, [enemy], [hero, enemy])
 
-        assert hero.current_energy == 3
+        assert hero.current_energy == 3000
 
     def test_damage_applied_to_target(self):
         """FLAT_SUB HP effect reduces target's HP."""
@@ -90,7 +90,7 @@ class TestPlayCard:
 
         play_card(card, hero, [enemy], [hero, enemy])
 
-        assert enemy.base_stats[Stat.HP] < initial_hp
+        assert enemy.current_hp < initial_hp
 
     def test_power_adds_to_damage(self):
         """Caster's Power is added to damage dealt."""
@@ -102,7 +102,7 @@ class TestPlayCard:
         play_card(card, hero, [enemy], [hero, enemy])
 
         # damage = 10000 + 5000 = 15000
-        assert enemy.base_stats[Stat.HP] == initial_hp - 15000
+        assert enemy.current_hp == initial_hp - 15000
 
     def test_defense_mitigates_damage(self):
         """Target's Defense is subtracted from incoming damage."""
@@ -114,7 +114,7 @@ class TestPlayCard:
         play_card(card, hero, [enemy], [hero, enemy])
 
         # damage = 10000 - 5000 = 5000
-        assert enemy.base_stats[Stat.HP] == initial_hp - 5000
+        assert enemy.current_hp == initial_hp - 5000
 
     def test_damage_cannot_go_negative(self):
         """Defense >= attack means 0 damage dealt."""
@@ -125,7 +125,7 @@ class TestPlayCard:
 
         play_card(card, hero, [enemy], [hero, enemy])
 
-        assert enemy.base_stats[Stat.HP] == initial_hp  # no damage
+        assert enemy.current_hp == initial_hp  # no damage
 
     def test_target_dies_from_damage(self):
         """Target is marked dead if HP drops to 0."""
@@ -138,15 +138,15 @@ class TestPlayCard:
         assert enemy.is_alive is False
 
     def test_insufficient_energy_prevents_card(self):
-        """If current_energy < cost, energy goes negative (caller must enforce budget)."""
+        """Insufficient energy rejects without mutation."""
         hero = make_entity("hero", energy=1)
         hero.current_energy = 1
         enemy = make_entity("enemy", is_player=False)
         card = make_card("costly", cost=3, damage=10000)
 
-        # play_card itself deducts; caller is responsible for checking budget
-        play_card(card, hero, [enemy], [hero, enemy])
-        assert hero.current_energy == -2
+        with pytest.raises(ValueError):
+            play_card(card, hero, [enemy], [hero, enemy])
+        assert hero.current_energy == 1
 
     def test_aoe_targets_all_enemies(self):
         """ENEMY_ALL card hits all living enemies."""
@@ -158,9 +158,9 @@ class TestPlayCard:
 
         play_card(aoe_card, hero, [], [hero, enemy1, enemy2, enemy3])
 
-        assert enemy1.base_stats[Stat.HP] == 15000
-        assert enemy2.base_stats[Stat.HP] == 15000
-        assert enemy3.base_stats[Stat.HP] == 15000
+        assert enemy1.current_hp == 15000
+        assert enemy2.current_hp == 15000
+        assert enemy3.current_hp == 15000
 
     def test_dot_applied_to_active_modifiers(self):
         """Duration > 0 HP effect is added to target's active_modifiers."""
@@ -181,7 +181,8 @@ class TestPlayCard:
         aoe_card = make_card("aoe", cost=1, damage=5000, target=Target.ENEMY_ALL)
         initial_hp = dead_enemy.base_stats[Stat.HP]
 
-        play_card(aoe_card, hero, [], [hero, dead_enemy])
+        with pytest.raises(ValueError):
+            play_card(aoe_card, hero, [], [hero, dead_enemy])
 
         # Dead enemy's HP should be unchanged
         assert dead_enemy.base_stats[Stat.HP] == initial_hp
@@ -362,7 +363,7 @@ class TestResolveEvent:
         result = resolve_event([hero], choices, choice_index=0)
 
         assert result.costs_applied is not None
-        assert hero.base_stats[Stat.HP] == initial_hp - 10000
+        assert hero.current_hp == initial_hp - 10000
 
     def test_choice_1_no_effects(self):
         """Choosing option 1 (no effects/cost) leaves party unchanged."""
@@ -386,14 +387,14 @@ class TestResolveEvent:
         assert len(result.combat_log) > 0
         assert "0" in result.combat_log[0]  # choice index in message
 
-    def test_multiple_party_members_get_effects(self):
-        """Effects from event choice are applied to all party members."""
+    def test_only_payer_gets_self_effects(self):
+        """SELF terms apply to one payer."""
         hero1 = make_entity("h1")
         hero2 = make_entity("h2")
         buff_mod = make_mod(Stat.Defense, Operation.FLAT_ADD, 2000, duration=-1, target=Target.SELF)
         choice = EventChoice(description="Fortify", effects=[buff_mod], cost=[])
 
-        result = resolve_event([hero1, hero2], [choice], choice_index=0)
+        result = resolve_event([hero1, hero2], [choice], choice_index=0, payer_id="h1")
 
         assert any(m.stat == Stat.Defense for m in hero1.active_modifiers)
-        assert any(m.stat == Stat.Defense for m in hero2.active_modifiers)
+        assert not any(m.stat == Stat.Defense for m in hero2.active_modifiers)

@@ -85,12 +85,7 @@ class TestDefensiveEnemy:
         """Heals when HP < 50%."""
         from models.enums import Stacking as St
         enemy = _make_entity("Enemy", hp=100, heuristic=AiHeuristic.defensive)
-        # Add a HP reduction modifier so get_current_stat returns low HP
-        # while base_stats stays at 100*STAT_SCALE (for the ratio check)
-        enemy.active_modifiers.append(
-            Modifier(stat=Stat.HP, operation=Operation.FLAT_SUB, value=60 * STAT_SCALE,
-                     duration=-1, target=Target.SELF, stacking=St.stack)
-        )
+        enemy.current_hp = 40000
         party = [_make_entity("Player", is_player=True)]
         cards = [_damage_card("attack", 10), _heal_card("heal")]
         result = pick_enemy_action_v2(enemy, cards, party, [], turn_number=3)
@@ -142,7 +137,7 @@ class TestGeneral:
     def test_respects_energy_budget(self):
         """Falls back to affordable card when best is too expensive."""
         enemy = _make_entity("Enemy", energy=2)
-        enemy.current_energy = 2  # Low raw energy (energy_cost is compared directly)
+        enemy.current_energy = 2000
         party = [_make_entity("Player", is_player=True)]
         cheap = _damage_card("cheap", 5, cost=1)
         expensive = _damage_card("expensive", 20, cost=10)

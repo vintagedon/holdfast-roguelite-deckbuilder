@@ -4,21 +4,18 @@
  * @module ui/screens/shared
  */
 
-import type { CampaignStepper } from "../../sim/campaignStepper";
+import type { CampaignStepper, Command, Ticket } from "../../sim/campaignStepper";
 import { createButton } from "../gameui";
 
 export type ScreenName =
-  | "main-menu"
-  | "campaign-map"
-  | "party-select"
-  | "encounter"
-  | "reward"
-  | "world"
-  | "game-over";
+  "main-menu" | "campaign-map" | "party-select" | "encounter" | "reward" | "world" | "game-over";
 
 export interface ScreenContext {
   stepper: CampaignStepper;
   advance: () => void;
+  submit: (cmd: Command, ticket: Ticket) => void;
+  refresh: () => void;
+  suggested: string;
 }
 
 export interface ScreenDefinition {
@@ -95,4 +92,13 @@ export function readoutLine(text: string): HTMLElement {
   const p = document.createElement("p");
   p.textContent = text;
   return p;
+}
+
+export function button(label: string, click: () => void, disabled = false) {
+  return createButton({ label, variant: "outline", onClick: click, disabled }).el;
+}
+
+export function choice(ctx: ScreenContext, label: string, cmd: Command) {
+  const ticket = ctx.stepper.capture(cmd.kind === "play" ? cmd.slot : undefined);
+  return button(label, () => ctx.submit(cmd, ticket));
 }

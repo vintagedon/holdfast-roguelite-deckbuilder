@@ -22,9 +22,8 @@ export const gameOverScreen: ScreenDefinition = {
         readoutLine(
           isVictory
             ? "All six regions are conquered. The campaign is won."
-            : "The party has fallen. The campaign is lost.",
+            : "The region held. The campaign is lost.",
         ),
-        readoutLine("The game-over screen (spec 04) replaces this placeholder."),
       ],
       advanceLabel: "Run Complete",
       terminal: true,

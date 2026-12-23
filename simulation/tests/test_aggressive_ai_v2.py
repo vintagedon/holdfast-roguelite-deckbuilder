@@ -48,7 +48,7 @@ def make_entity(id, hp, max_hp=None, speed=100000, power=0, energy=10, is_player
         is_player=is_player,
         card_pool=[],
         active_modifiers=[],
-        current_energy=energy,
+        current_energy=energy * STAT_SCALE,
     )
 
 
